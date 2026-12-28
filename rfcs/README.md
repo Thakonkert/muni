@@ -12,6 +12,7 @@ An RFC records a decision about Muni and the reasons for it. The [`spec/`](../sp
 | [0006](0006-the-world-protocol.md) | The world protocol | accepted, implemented in version 0.3 |
 | [0007](0007-teams.md) | Teams | accepted, implemented in version 0.3 |
 | [0008](0008-short-numbers.md) | Short numbers | accepted, implemented in version 0.3.1 |
+| [0009](0009-fallbacks-that-fit-the-situation.md) | Fallbacks that fit the situation | proposed |
 
 ## When to write one
 
