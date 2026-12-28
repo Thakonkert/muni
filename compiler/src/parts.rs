@@ -213,7 +213,7 @@ impl Values {
                 name: self.quantity(name),
                 ty: self.plain(ty),
                 range: self.range(range),
-                drift: self.exprs(drift),
+                drift: drift.as_ref().map(|d| Drift { up: self.exprs(&d.up), down: self.exprs(&d.down), span: d.span }),
             },
             Item::Var { name, ty, range, init } => Item::Var {
                 name: self.quantity(name),

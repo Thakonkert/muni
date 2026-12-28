@@ -196,7 +196,7 @@ fn programs_of_earlier_versions_still_mean_the_same() {
 fn every_version_is_here() {
     let log = std::fs::read_to_string(folder().join("../CHANGELOG.md")).unwrap();
     // Nothing was released before 0.3.0.
-    let versions = log.lines().filter_map(|l| l.strip_prefix("## ")).filter(|v| !v.starts_with("0.1") && !v.starts_with("0.2"));
+    let versions = log.lines().filter_map(|l| l.strip_prefix("## ")).filter(|v| *v != "Next" && !v.starts_with("0.1") && !v.starts_with("0.2"));
     for v in versions {
         assert!(folder().join(v).is_dir(), "the programs of version {v} are missing, see compatibility/README.md");
     }

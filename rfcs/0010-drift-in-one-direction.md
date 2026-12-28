@@ -1,6 +1,6 @@
 # RFC 0010: Drift in one direction
 
-Status: proposed
+Status: accepted
 
 ## Problem
 
@@ -48,7 +48,7 @@ A missing direction means "anything can happen", and not "nothing happens". So i
 ```text
 error: cannot prove that `distance(self, human) >= 0.8m` holds after `step_back`
    = counterexample: distance(self, human) = 2.9m, distance(self, human) drifts by -2.7m, distance(self, human) becomes 0.4m
-   = help: `drift up` leaves the other direction without a limit. If it has one, add it, as in `drift up 15cm down 15cm`
+   = help: nothing limits how far `distance(self, human)` can fall in one tick. If something does, add `down ...` to its `drift`
 ```
 
 ### Names
@@ -72,7 +72,7 @@ What an author writes stays an assumption about the world. A direction should be
 
 ## What was tried
 
-This was measured with a prototype.
+This was measured with a prototype, before the RFC was accepted.
 
 - All tests pass without a change, including the [programs of earlier versions](../compatibility/).
 - A robot follows a person for an hour. Every ten seconds the person steps out of its view. With `drift 1.5m/s * tick` the runtime reported 359 broken assumptions in 36,000 ticks. With `drift down 1.5m/s * tick` it reported none, and the invariant held in both.

@@ -1,6 +1,6 @@
 use crate::executor::{clamp, neighbours, within};
 use muni_compiler::linear::Var;
-use muni_compiler::model::{Agent, Kind};
+use muni_compiler::model::{Agent, Drift, Kind};
 use muni_compiler::proof::starting_point;
 use muni_compiler::Rat;
 use muni_interfaces::{Command, World};
@@ -29,7 +29,7 @@ struct Sense {
     name: String,
     value: Rat,
     range: (Rat, Rat),
-    drift: Option<Rat>,
+    drift: Option<Drift>,
     /// The direction that is bad for the invariants: -1, 0 or 1.
     bad: i64,
 }
@@ -93,8 +93,13 @@ impl World for SimWorld {
             let next = match s.drift {
                 Some(d) => (|| {
                     let moved = s.value.add(effect)?;
-                    let next = moved.add(d.mul(share)?)?;
-                    Some(measured(next, moved.sub(d)?, moved.add(d)?))
+                    // Without a limit it can go as far as the range does.
+                    let (lo, hi) = s.range;
+                    let up = d.up.map_or_else(|| hi.sub(clamp(moved, s.range)?), Some)?;
+                    let down = d.down.map_or_else(|| clamp(moved, s.range)?.sub(lo), Some)?;
+                    let most = if push < 0 { down } else { up };
+                    let next = moved.add(most.mul(share)?)?;
+                    Some(measured(next, moved.sub(down)?, moved.add(up)?))
                 })(),
                 // It can jump, so land anywhere in the range.
                 None if self.disturbance == Disturbance::None => Some(s.value),

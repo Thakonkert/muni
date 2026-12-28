@@ -126,6 +126,109 @@ fn accepted_random_programs_are_safe() {
     assert!(accepted > 60 && rejected > 300, "unbalanced: {accepted} accepted, {rejected} rejected");
 }
 
+/// Moves as far as the program allows, or not at all. It is written without the simulator
+/// of the runtime, so that the same mistake does not have to be in both.
+struct AsDeclared {
+    x: i64,
+    up: Option<i64>,
+    down: Option<i64>,
+    rng: Hostile,
+    /// Always up, always down, never, or any of them.
+    mode: u64,
+}
+
+impl World for AsDeclared {
+    fn sense(&mut self, _: &str) -> Option<Rat> {
+        Some(Rat::int(self.x))
+    }
+    fn act(&mut self, command: &Command) {
+        let effect = command.expected.first().map_or(0, |e| e.1.to_f64() as i64);
+        let pick = if self.mode == 3 { self.rng.next() % 3 } else { self.mode };
+        self.x += effect
+            + match pick {
+                0 => self.up.unwrap_or(40),
+                1 => -self.down.unwrap_or(40),
+                _ => 0,
+            };
+        self.x = self.x.clamp(0, 40);
+    }
+}
+
+/// Random programs whose sensor is limited in one direction or in both.
+#[test]
+fn drift_in_one_direction_is_safe() {
+    let mut rng = Hostile(7);
+    let (mut two_way, mut one_way, mut rejected) = (0, 0, 0);
+    for _ in 0..3000 {
+        let mut n = |lo: u64, hi: u64| (lo + rng.next() % (hi - lo + 1)) as i64;
+        let (up, down) = (Some(n(0, 6)), Some(n(0, 6)));
+        let (up, down) = [(up, None), (None, down), (up, down)][n(0, 2) as usize];
+        let say = |word: &str, d: Option<i64>| d.map_or(String::new(), |d| format!("{word} {d} "));
+        let sign = |minus: bool| if minus { "-=" } else { "+=" };
+        let (low, high) = (format!("assert x >= {}", n(0, 12)), format!("assert x <= {}", n(28, 40)));
+        let src = format!(
+            "agent R {{
+               state: observed.steady intent: aligned.careful
+               sense x: ratio in 0..40 drift {}{}
+               start when x >= {} and x <= {}
+               reflex back {{ x {} {} }}
+               reflex forth requires x <= {} {{ x += {} }}
+               action push requires x >= {} and x <= {} {{ x {} {} }}
+               fallback forth else back
+               perceive all {{ when x >= {} {{ intend push }} }}
+               invariant safe {{ {} }}
+             }}",
+            say("up", up), say("down", down), n(14, 20), n(20, 26), sign(n(0, 2) > 0), n(0, 9), n(12, 28), n(0, 9),
+            n(4, 22), n(18, 40), sign(n(0, 1) > 0), n(0, 9), n(0, 25),
+            [low.clone(), high.clone(), format!("{low} {high}")][n(0, 2) as usize],
+        );
+        let report = check(&src);
+        assert!(report.program.is_some(), "the template is broken: {:?}\n{src}", report.diagnostics);
+        if !report.is_proved() {
+            rejected += 1;
+            continue;
+        }
+        *if up.is_none() || down.is_none() { &mut one_way } else { &mut two_way } += 1;
+        for mode in 0..4 {
+            let mut world = AsDeclared { x: 20, up, down, rng: Hostile(mode + 3), mode };
+            let mut ex = Executor::start(&report, None, &mut world).unwrap();
+            let records: Vec<_> = (0..60).map(|_| ex.step(&mut world, &mut Hostile(5)).unwrap()).collect();
+            assert_safe(&records, &src);
+        }
+        // The simulator of the runtime agrees about what is allowed.
+        for d in [Disturbance::Worst, Disturbance::Random] {
+            assert_safe(&run(&report, d, 1, 60, &mut Hostile(5)), &src);
+        }
+    }
+    assert!(one_way > 100 && two_way > 100 && rejected > 1000, "unbalanced: {one_way} {two_way} {rejected}");
+}
+
+/// Who leaves is no reason for an alarm, and who jumps closer is.
+#[test]
+fn only_a_limited_direction_is_reported() {
+    let src = "agent F {
+        state: observed.seeing intent: aligned.careful
+        sense gap: length in 0m..5m drift down 0.1m
+        start when gap >= 2m
+        reflex back { gap += 0.2m }
+        fallback back
+        invariant safe { assert gap >= 1m }
+    }";
+    let report = check(src);
+    let mut world = SimWorld::new(&report.program.as_ref().unwrap().agents[0], Disturbance::None, 0).unwrap();
+    let mut ex = Executor::start(&report, None, &mut world).unwrap();
+    let mut after = |gap: &str| {
+        ex.step(&mut world, &mut ReferenceLayer).unwrap();
+        assert!(world.set("gap", Rat::parse_decimal(gap).unwrap()));
+        ex.step(&mut world, &mut ReferenceLayer).unwrap().breaches
+    };
+    assert_eq!(after("5"), Vec::<String>::new());
+    assert_eq!(after("3").len(), 1);
+    // It is 3.2m by now, and the reflex adds 0.2m.
+    let breaches = after("3.2");
+    assert!(breaches.len() == 1 && breaches[0].contains("outside the assumed 3.3m..5m"), "{breaches:?}");
+}
+
 #[test]
 fn unproved_programs_do_not_run() {
     let report = check(include_str!("../../examples/rejected.muni"));

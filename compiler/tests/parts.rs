@@ -224,3 +224,22 @@ fn mistakes_are_explained() {
     let clash = "part p(x: ratio) { action a(x: ratio in 0..1) {} }";
     rejects(&format!("{clash} {}", agent("use p(x = 1)")), "`x` is defined twice");
 }
+
+#[test]
+fn a_part_can_limit_one_direction() {
+    let src = |drift: &str| {
+        format!(
+            "part keep(speed: length = 0.1m, up: length = 0.2m) {{
+               sense gap: length in 0m..5m drift {drift}
+               start when gap >= 1m
+               reflex back {{ gap += speed }}
+               fallback back
+               invariant safe {{ assert gap >= 1m }}
+             }}
+             agent A {{ state: observed.seeing intent: aligned.careful use keep(speed = 0.3m) }}"
+        )
+    };
+    for (drift, good) in [("down speed", true), ("up 1m down speed", true), ("up", true), ("up up", false), ("down speed + 1cm", false)] {
+        assert_eq!(check(&src(drift)).is_proved(), good, "{drift}: {:?}", check(&src(drift)).diagnostics);
+    }
+}

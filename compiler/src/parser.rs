@@ -161,6 +161,40 @@ impl Parser {
         Ok(Name { text: format!("{}.{}", a.text, b.text), span: a.span.to(b.span) })
     }
 
+    /// `up` and `down` are only special here, and only in front of a size. They stay
+    /// free as names, so `drift up` still means a constant that is called `up`.
+    fn drift(&mut self) -> R<Option<Drift>> {
+        let start = self.span();
+        if !self.eat_word("drift") {
+            return Ok(None);
+        }
+        let (mut up, mut down) = (None, None);
+        while self.at_direction() {
+            let is_up = self.at_word("up");
+            let span = self.span();
+            self.bump();
+            let side = if is_up { &mut up } else { &mut down };
+            if side.is_some() {
+                return Err(Diagnostic::error(span, format!("`{}` is said twice", if is_up { "up" } else { "down" })));
+            }
+            *side = Some(self.expr()?);
+        }
+        if up.is_none() && down.is_none() {
+            let both = self.expr()?;
+            (up, down) = (Some(both.clone()), Some(both));
+        }
+        Ok(Some(Drift { up, down, span: start.to(self.prev_span()) }))
+    }
+    fn at_direction(&self) -> bool {
+        (self.at_word("up") || self.at_word("down"))
+            && match self.toks.get(self.pos + 1).map(|t| &t.0) {
+                Some(Tok::Number(..)) => true,
+                Some(Tok::Sym(s)) => *s == "(",
+                Some(Tok::Ident(w)) => !RESERVED.contains(&w.as_str()),
+                _ => false,
+            }
+    }
+
     fn expr(&mut self) -> R<Expr> {
         let mut e = self.term()?;
         let mut chained = 0;
@@ -278,7 +312,7 @@ impl Parser {
                 while self.eat("=") {
                     ends.push(self.quantity()?);
                 }
-                let drift = if self.eat_word("drift") { Some(self.expr()?) } else { None };
+                let drift = self.drift()?;
                 team.links.push(Link { ends, drift, span: start.to(self.prev_span()) });
             } else if self.at_word("start") || self.at_word("invariant") {
                 match self.item()? {
@@ -360,7 +394,7 @@ impl Parser {
                 let ty = self.simple_name("a type such as `length`")?;
                 self.expect_word("in")?;
                 let range = self.range()?;
-                let drift = if self.eat_word("drift") { Some(self.expr()?) } else { None };
+                let drift = self.drift()?;
                 Item::Sense { name, ty, range, drift }
             }
             "var" => {

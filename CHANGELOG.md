@@ -2,6 +2,17 @@
 
 The rules for what may change are in [RFC 0004](rfcs/0004-versions-and-compatibility.md).
 
+## Next
+
+Programs that were accepted before should still be, and do the same.
+
+- `drift` can name a direction, as in `drift down 1.5m/s * tick` or `drift up 5N down 20N`. A direction that is not named has no limit, so a person who leaves quickly no longer counts as a broken assumption ([RFC 0010](rfcs/0010-drift-in-one-direction.md)). The [observer](examples/observer.muni) uses it.
+- The [programs of earlier versions](compatibility/) are part of the tests: they have to be accepted and do the same as with the version that they come from.
+
+Rust: the `drift` of `Kind::Sense` is a `Drift` with an `up` and a `down` instead of a number.
+
+Intent states and the protocols: no changes.
+
 ## 0.3.2
 
 Programs that were accepted before should still be, and do the same. The two versions gave the same proofs for 24,000 random changes of the examples.
