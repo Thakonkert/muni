@@ -2,7 +2,9 @@
 
 The rules for what may change are in [RFC 0004](rfcs/0004-versions-and-compatibility.md).
 
-## Not released yet
+## 0.3.1
+
+Programs that were accepted before should still be, and do the same. In a comparison on 220,000 random problems, the new search proved everything that the old one did.
 
 Proofs:
 

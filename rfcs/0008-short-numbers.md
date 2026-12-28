@@ -1,6 +1,6 @@
 # RFC 0008: Short numbers
 
-Status: accepted, implemented after version 0.3
+Status: accepted, implemented in version 0.3.1
 
 ## Problem
 
@@ -25,7 +25,7 @@ The proof says: from *any* state in which the ranges and invariants hold, every 
 
 The kernel and the statements it checks are the same as before. All that is new is trusted code in the runtime, and a [planted mistake](../planted/) checks that tests notice if it ignores an invariant.
 
-What changes is the meaning of an assignment: after `x = x * 0.93` the value can differ from the exact one by less than 0.000000001 in base units, once it has become long. Programs in which numbers stay short behave exactly as before.
+What changes is the meaning of an assignment: after `x = x * 0.93` the value can differ from the exact one by less than 0.000000001 in base units, once it has become long. Programs in which numbers stay short behave exactly as before, and the others used to stop. That is why this does not need a new second number in the sense of [RFC 0004](0004-versions-and-compatibility.md).
 
 ## Alternatives
 
