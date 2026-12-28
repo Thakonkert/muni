@@ -1,0 +1,36 @@
+// Every part of the standard library, with all of its parameters.
+
+agent Everything {
+  state: observed.hearing
+  intent: aligned.gentle
+  tick: 100ms
+
+  use std.space.keep_distance(other = human, nearest = 0.8m)
+  use std.space.approach(other = human, nearest = 0.8m)
+  use std.motion.slow_near(other = human, near = 1.5m)
+  use std.motion.soft_arm(strongest = 10Nm)
+  use std.signal.soft_light(brightest = 50%)
+  use std.touch.soft_hold(strongest = 4N)
+  use std.people.notice_stress(other = human)
+}
+
+agent House {
+  state: observed.steady
+  intent: aligned.careful
+  tick: 100ms
+  use std.climate.keep_warm(room = office, coldest = 18degC, warmest = 25degC)
+}
+
+agent Cellar {
+  state: observed.steady
+  intent: aligned.careful
+  tick: 100ms
+  use std.water.keep_level(tank = rain, capacity = 500L, lowest = 50L, highest = 450L, change = 10L, most = 40L)
+}
+
+agent Garage {
+  state: observed.steady
+  intent: aligned.careful
+  tick: 100ms
+  use std.energy.keep_charge(battery = home, capacity = 10kWh, reserve = 2kWh, most = 0.4kWh)
+}

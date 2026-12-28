@@ -211,6 +211,7 @@ Muni is young, so one person can still shape it. You do not need to know formal 
 | [`roadmap/`](roadmap/v1.md) | What comes next, and how we know that it is done |
 | [`rfcs/`](rfcs/) | Design decisions, and [how to propose one](rfcs/README.md) |
 | [`examples/`](examples/) | Programs to start from, including one that is wrong on purpose |
+| [`compatibility/`](compatibility/) | The programs of every released version, and a test that they still mean the same |
 | [`bridges/`](bridges/) | Simulators as the world of an agent, including one with real physics |
 | [`compiler/`](compiler/) | Parser, intent types and proof core, with no dependencies |
 | [`interfaces/`](interfaces/) | How to connect a robot, a simulator or your own intuition layer |

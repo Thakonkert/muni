@@ -1,0 +1,121 @@
+// Every intent state, in a place where a program can use it.
+
+agent Agent1 {
+  state: observed.seeing
+  intent: aligned.careful
+  sense signal: ratio in 0..1
+  reflex orient: reflex.orient {}
+  action act: aligned.gentle {}
+  fallback orient
+  perceive all {
+    when signal is sensed with "strong signal" { intend calmly.act() }
+  }
+}
+
+agent Agent2 {
+  state: observed.hearing
+  intent: aligned.gentle
+  sense signal: ratio in 0..1
+  reflex attend: reflex.attend {}
+  action act: aligned.focused {}
+  fallback attend
+  perceive all {
+    when signal is sensed with "strong signal" { intend firmly.act() }
+  }
+}
+
+agent Agent3 {
+  state: observed.smelling
+  intent: aligned.focused
+  sense signal: ratio in 0..1
+  reflex ease: reflex.ease {}
+  action act: aligned.exploring {}
+  fallback ease
+  perceive all {
+    when signal is sensed with "strong signal" { intend gently.act() }
+  }
+}
+
+agent Agent4 {
+  state: observed.tasting
+  intent: aligned.exploring
+  sense signal: ratio in 0..1
+  reflex smooth: reflex.smooth {}
+  action act: aligned.resolved {}
+  fallback smooth
+  perceive all {
+    when signal is sensed with "strong signal" { intend act() }
+  }
+}
+
+agent Agent5 {
+  state: observed.touching
+  intent: aligned.resolved
+  sense signal: ratio in 0..1
+  reflex hold: reflex.hold {}
+  action act: aligned.careful {}
+  fallback hold
+  perceive all {
+    when signal is sensed with "strong signal" { intend calmly.act() }
+  }
+}
+
+agent Agent6 {
+  state: observed.receiving
+  intent: aligned.careful
+  sense signal: ratio in 0..1
+  reflex release: reflex.release {}
+  action act: aligned.gentle {}
+  fallback release
+  perceive all {
+    when signal is sensed with "strong signal" { intend firmly.act() }
+  }
+}
+
+agent Agent7 {
+  state: observed.assessing
+  intent: aligned.gentle
+  sense signal: ratio in 0..1
+  reflex orient: reflex.orient {}
+  action act: aligned.focused {}
+  fallback orient
+  perceive all {
+    when signal is sensed with "strong signal" { intend gently.act() }
+  }
+}
+
+agent Agent8 {
+  state: observed.recalling
+  intent: aligned.focused
+  sense signal: ratio in 0..1
+  reflex attend: reflex.attend {}
+  action act: aligned.exploring {}
+  fallback attend
+  perceive all {
+    when signal is sensed with "strong signal" { intend act() }
+  }
+}
+
+agent Agent9 {
+  state: observed.steady
+  intent: aligned.exploring
+  sense signal: ratio in 0..1
+  reflex ease: reflex.ease {}
+  action act: aligned.resolved {}
+  fallback ease
+  perceive all {
+    when signal is sensed with "strong signal" { intend calmly.act() }
+  }
+}
+
+agent Agent10 {
+  state: observed.fulfilled
+  intent: aligned.resolved
+  sense signal: ratio in 0..1
+  reflex smooth: reflex.smooth {}
+  action act: aligned.careful {}
+  fallback smooth
+  perceive all {
+    when signal is sensed with "strong signal" { intend firmly.act() }
+  }
+}

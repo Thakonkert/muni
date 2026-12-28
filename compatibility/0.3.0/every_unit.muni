@@ -1,0 +1,116 @@
+// Every type and every unit. What one of each unit is in base units ends up in the record.
+
+agent Meter {
+  state: observed.steady
+  intent: aligned.careful
+  tick: 1s
+
+  sense share: ratio in 0%..100%
+  var length.m: length in 0m..1m = 0m
+  var length.cm: length in 0cm..1cm = 0cm
+  var length.mm: length in 0mm..1mm = 0mm
+  var length.km: length in 0km..1km = 0km
+  var area.m2: area in 0m2..1m2 = 0m2
+  var volume.m3: volume in 0m3..1m3 = 0m3
+  var volume.L: volume in 0L..1L = 0L
+  var volume.mL: volume in 0mL..1mL = 0mL
+  var mass.kg: mass in 0kg..1kg = 0kg
+  var mass.g: mass in 0g..1g = 0g
+  var time.s: time in 0s..1s = 0s
+  var time.ms: time in 0ms..1ms = 0ms
+  var time.min: time in 0min..1min = 0min
+  var time.h: time in 0h..1h = 0h
+  var frequency.Hz: frequency in 0Hz..1Hz = 0Hz
+  var angle.deg: angle in 0deg..1deg = 0deg
+  var speed.m_per_s: speed in 0m/s..1m/s = 0m/s
+  var speed.cm_per_s: speed in 0cm/s..1cm/s = 0cm/s
+  var speed.km_per_h: speed in 0km/h..1km/h = 0km/h
+  var acceleration.m_per_s2: acceleration in 0m/s2..1m/s2 = 0m/s2
+  var turn_rate.deg_per_s: turn_rate in 0deg/s..1deg/s = 0deg/s
+  var flow.L_per_s: flow in 0L/s..1L/s = 0L/s
+  var flow.L_per_min: flow in 0L/min..1L/min = 0L/min
+  var flow.L_per_h: flow in 0L/h..1L/h = 0L/h
+  var flow.mL_per_h: flow in 0mL/h..1mL/h = 0mL/h
+  var flow.m3_per_h: flow in 0m3/h..1m3/h = 0m3/h
+  var force.N: force in 0N..1N = 0N
+  var torque.Nm: torque in 0Nm..1Nm = 0Nm
+  var pressure.Pa: pressure in 0Pa..1Pa = 0Pa
+  var pressure.kPa: pressure in 0kPa..1kPa = 0kPa
+  var pressure.bar: pressure in 0bar..1bar = 0bar
+  var temperature.degC: temperature in 0degC..1degC = 0degC
+  var warming.degC_per_h: warming in 0degC/h..1degC/h = 0degC/h
+  var warming.degC_per_min: warming in 0degC/min..1degC/min = 0degC/min
+  var energy.J: energy in 0J..1J = 0J
+  var energy.kJ: energy in 0kJ..1kJ = 0kJ
+  var energy.Wh: energy in 0Wh..1Wh = 0Wh
+  var energy.kWh: energy in 0kWh..1kWh = 0kWh
+  var power.W: power in 0W..1W = 0W
+  var power.kW: power in 0kW..1kW = 0kW
+  var current.A: current in 0A..1A = 0A
+  var current.mA: current in 0mA..1mA = 0mA
+  var voltage.V: voltage in 0V..1V = 0V
+  var data.kB: data in 0kB..1kB = 0kB
+  var data.MB: data in 0MB..1MB = 0MB
+  var data.GB: data in 0GB..1GB = 0GB
+  var data_rate.MB_per_s: data_rate in 0MB/s..1MB/s = 0MB/s
+  var ratio.percent: ratio in 0%..1% = 0%
+  var ratio.ppm: ratio in 0ppm..1ppm = 0ppm
+
+  reflex wait: reflex.hold {}
+  action note {
+    length.m = 1m
+    length.cm = 1cm
+    length.mm = 1mm
+    length.km = 1km
+    area.m2 = 1m2
+    volume.m3 = 1m3
+    volume.L = 1L
+    volume.mL = 1mL
+    mass.kg = 1kg
+    mass.g = 1g
+    time.s = 1s
+    time.ms = 1ms
+    time.min = 1min
+    time.h = 1h
+    frequency.Hz = 1Hz
+    angle.deg = 1deg
+    speed.m_per_s = 1m/s
+    speed.cm_per_s = 1cm/s
+    speed.km_per_h = 1km/h
+    acceleration.m_per_s2 = 1m/s2
+    turn_rate.deg_per_s = 1deg/s
+    flow.L_per_s = 1L/s
+    flow.L_per_min = 1L/min
+    flow.L_per_h = 1L/h
+    flow.mL_per_h = 1mL/h
+    flow.m3_per_h = 1m3/h
+    force.N = 1N
+    torque.Nm = 1Nm
+    pressure.Pa = 1Pa
+    pressure.kPa = 1kPa
+    pressure.bar = 1bar
+    temperature.degC = 1degC
+    warming.degC_per_h = 1degC/h
+    warming.degC_per_min = 1degC/min
+    energy.J = 1J
+    energy.kJ = 1kJ
+    energy.Wh = 1Wh
+    energy.kWh = 1kWh
+    power.W = 1W
+    power.kW = 1kW
+    current.A = 1A
+    current.mA = 1mA
+    voltage.V = 1V
+    data.kB = 1kB
+    data.MB = 1MB
+    data.GB = 1GB
+    data_rate.MB_per_s = 1MB/s
+    ratio.percent = 1%
+    ratio.ppm = 1ppm
+  }
+  fallback wait
+
+  perceive all {
+    when share >= 50% { intend note }
+  }
+}
