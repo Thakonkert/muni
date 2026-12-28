@@ -1,6 +1,6 @@
 # RFC 0009: Fallbacks that fit the situation
 
-Status: accepted, implemented after version 0.3.1
+Status: accepted, implemented in version 0.3.2
 
 ## Problem
 
