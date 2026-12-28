@@ -2,7 +2,7 @@
 
 The rules for what may change are in [RFC 0004](rfcs/0004-versions-and-compatibility.md).
 
-## Not released yet
+## 0.3.2
 
 Programs that were accepted before should still be, and do the same. The two versions gave the same proofs for 24,000 random changes of the examples.
 
