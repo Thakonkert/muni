@@ -84,6 +84,14 @@ fn a_link_can_have_a_direction() {
     assert!(e.contains("cannot prove that `left.gap falls by at most 0.4m`"), "{e}");
 }
 
+/// `link` is not reserved, so it could be taken for the size after a direction.
+#[test]
+fn a_link_can_follow_a_constant_with_the_name_of_a_direction() {
+    let src = format!("const up = 0.1m\n{}", corridor("0.4m", "1.7m", "link left.gap = right.gap drift up\n  link left.mood = right.mood drift 0"));
+    let src = src.replace("  start when", "  sense mood: ratio in 0..1 drift 0\n  start when");
+    assert!(check(&src).is_proved(), "{}", errors(&src));
+}
+
 #[test]
 fn mistakes_are_explained() {
     for (change, wanted) in [

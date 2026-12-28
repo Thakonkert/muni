@@ -129,6 +129,11 @@ fn directions_are_still_names() {
         let src = format!("const up = 0.05m\n{}", BASE.replace("drift 0.1m", &format!("drift {drift}")));
         assert!(check(&src).is_proved(), "{drift}: {}", messages(&src));
     }
+    // What follows can be the next line, and not all of these words are reserved.
+    let src = format!("const up = 0.1m\n{}", BASE.replace("drift 0.1m", "drift up\n  tick: 100ms"));
+    assert!(check(&src).is_proved(), "{}", messages(&src));
+    let src = format!("const up = 0.05m\n{}", BASE.replace("drift 0.1m", "drift down up up tick * 1m/s").replace("  sense", "  tick: 100ms\n  sense"));
+    assert!(check(&src).is_proved(), "{}", messages(&src));
     let src = BASE.replace("reflex back", "reflex up").replace("fallback back", "fallback up").replace("near(", "down(").replace("gently.near()", "gently.down()");
     assert!(check(&src).is_proved(), "{}", messages(&src));
 }
