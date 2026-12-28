@@ -16,6 +16,7 @@ pub fn advise(agent: &Agent, diags: &mut Vec<Diagnostic>) {
     let _ = rules(agent, diags);
     let _ = goals(agent, diags);
     let _ = one_way(agent, diags);
+    turns(agent, diags);
 }
 
 fn impossible(p: &Problem) -> bool {
@@ -127,7 +128,7 @@ fn goals(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
 /// becomes true again after it was false.
 fn one_way(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
     let always = always(agent)?;
-    let others: Vec<_> = agent.actions.iter().enumerate().filter(|(i, _)| *i != agent.fallback).map(|(_, a)| a).collect();
+    let others: Vec<_> = agent.actions.iter().enumerate().filter(|(i, _)| !agent.fallback.together.contains(i)).map(|(_, a)| a).collect();
     let Some((first, rest)) = others.split_first() else { return Some(()) };
     let mut seen = BTreeSet::new();
     for c in &first.requires {
@@ -145,11 +146,14 @@ fn one_way(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
         }
         let after = |v| if let Var::Now(i) = v { Var::Next(i) } else { v };
         // While it is lost only the fallback runs. Can that bring it back?
-        let fallback = &agent.actions[agent.fallback];
-        let mut back = lost.clone();
-        transition(agent, fallback, &mut back, |q| about.contains(&q))?;
-        back.atoms.push(c.atom.rename(after));
-        if !impossible(&back) {
+        let mut stays = true;
+        for f in &agent.fallback.together {
+            let mut back = with(&lost, &agent.actions[*f].requires);
+            transition(agent, &agent.actions[*f], &mut back, |q| about.contains(&q))?;
+            back.atoms.push(c.atom.rename(after));
+            stays &= impossible(&back);
+        }
+        if !stays {
             continue;
         }
         // Can it get lost at all?
@@ -163,7 +167,7 @@ fn one_way(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
                 diags.push(
                     Diagnostic::warning(c.span, format!("`{}` can get stuck", agent.name))
                         .note(format!("`{}` can make `{}` false, and then it stays false", action.name, c.text))
-                        .note(format!("every action needs it, so from then on only `{}` runs", fallback.name))
+                        .note("every action needs it, so from then on only the fallback runs")
                         .help("this is safe. If it is not what you want, let the fallback or another action bring it back"),
                 );
                 return Some(());
@@ -171,4 +175,18 @@ fn one_way(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// Reflexes of a `fallback` after one that is always allowed.
+fn turns(agent: &Agent, diags: &mut Vec<Diagnostic>) {
+    for line in &agent.fallback.lines {
+        let Some(first) = line.iter().position(|t| t.requires.is_empty()) else { continue };
+        if let Some(t) = line.get(first + 1) {
+            diags.push(
+                Diagnostic::warning(t.span, format!("`{}` can never have its turn", t.name))
+                    .note(format!("`{}` comes before it and is always allowed", line[first].name))
+                    .help(format!("give `{}` a `requires`, or change the order", line[first].name)),
+            );
+        }
+    }
 }

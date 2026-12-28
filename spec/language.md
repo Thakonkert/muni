@@ -104,7 +104,9 @@ fallback retreat
 - The body says what changes. A `sense` quantity can only be moved with `+=` and `-=`, which describes the expected effect in the world. It must have a `drift`.
 - All right-hand sides use the values from before the action, and each quantity can be changed once.
 - An `action` has an `aligned` intent, by default the agent's. A `reflex` has a `reflex` state and no parameters.
-- `fallback` names a reflex without `requires`. It runs whenever nothing else can. If there are several `fallback` lines, their reflexes run together as one, so they cannot change the same quantity.
+- `fallback` names a reflex that runs whenever nothing else can. It has to be allowed in every situation that the ranges and invariants allow.
+- If no single reflex fits every situation, name several in an order, as in `fallback heat else cool else wait`. The first one whose `requires` is true runs, and it is proved that there always is one. See [`examples/heat_pump.muni`](../examples/heat_pump.muni).
+- If there are several `fallback` lines, each picks one reflex, and those run together. So the reflexes of different lines cannot change the same quantity.
 
 ### Guards
 
@@ -254,4 +256,4 @@ This list is closed: programs and engines cannot add their own states. [RFC 0004
 2. Find the rules whose conditions are true and whose cues match with at least `confidence`.
 3. Sort the suggestions by confidence. Conditions without a cue count as fully certain. Hand-written rules come before symbols, and otherwise the order in the file decides.
 4. Run the first suggestion whose `requires` is true. If the intuition layer reported a `risk` state, only reflexes are considered.
-5. If nothing is left, or an assumption was broken, run the fallback.
+5. If nothing is left, or an assumption was broken, run the fallback: in each `fallback` line the first reflex whose `requires` is true. After a broken assumption there may be none, and then the last one runs. A condition about a quantity whose reading is missing or out of range counts as false.

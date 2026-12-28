@@ -149,7 +149,8 @@ pub enum Item {
     /// Copies a part into the agent.
     Use { path: Name, args: Vec<(Name, Expr)> },
     Action { reflex: bool, name: Name, params: Vec<Param>, intent: Option<Name>, requires: Vec<Compare>, effects: Vec<Effect> },
-    Fallback(Name),
+    /// Reflexes, in the order in which they get their turn.
+    Fallback(Vec<Name>),
     Perceive { name: Name, rules: Vec<When> },
     Symbol { name: Name, trials: Option<u64>, rules: Vec<When>, span: Span },
     Invariant { name: Name, asserts: Vec<Assert> },

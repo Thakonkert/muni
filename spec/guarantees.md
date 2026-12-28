@@ -10,11 +10,11 @@ Suppose `muni check` accepts a program, and suppose that while it runs:
 
 Then every `invariant` and every range of a `var` is true at every tick, for every possible behavior of the intuition layer.
 
-The proof is by induction. The invariants hold at the start. Each action keeps them whenever its `requires` is true, for every value of its parameters, and the fallback keeps them always. The runtime only runs an action when its `requires` is true. For a team, the step is one action of every member, in every combination.
+The proof is by induction. The invariants hold at the start. Each action keeps them whenever its `requires` is true, for every value of its parameters, and in every situation there is a fallback whose `requires` is true. The runtime only runs an action when its `requires` is true. For a team, the step is one action of every member, in every combination.
 
 ## What happens when an assumption is broken
 
-The runtime compares every reading with what the assumptions allow. If a reading is missing or outside, the tick is marked with the reason, every suggestion is held back, and the fallback runs. The same happens while an invariant is false. In a team this holds back every member, because they are proved together. This is a best effort: outside its assumptions the proof says nothing.
+The runtime compares every reading with what the assumptions allow. If a reading is missing or outside, the tick is marked with the reason, every suggestion is held back, and the fallback runs. The same happens while an invariant is false. In a team this holds back every member, because they are proved together. If the fallback has an order, the last reflex runs when no other one is allowed, so put there what is best when nothing is known. All of this is a best effort: outside its assumptions the proof says nothing.
 
 ## What you have to trust
 
@@ -34,6 +34,7 @@ A program can be proved and still not mean what you think. The compiler warns wh
 | `x >= 1m` is assumed here and not proved | The range of a sensor is an assumption. If the range starts at `1m`, the invariant holds no action back. Make the range as wide as what could really happen |
 | an invariant never has to hold | Its `when` contradicts the declared ranges |
 | an action or a rule can never run | Its conditions contradict each other, an invariant or a range |
+| a reflex can never have its turn | In its `fallback` line, one that is always allowed comes before it |
 | a goal can never be reached | It contradicts an invariant or a range |
 | an agent can get stuck | A condition that every action needs can become false for ever, and only the fallback is left |
 

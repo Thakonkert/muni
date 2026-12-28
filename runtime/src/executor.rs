@@ -45,6 +45,8 @@ pub struct Executor<'a> {
     values: Vec<Rat>,
     /// The readings that the assumptions allow next, for sensed quantities.
     allowed: Vec<Option<(Rat, Rat)>>,
+    /// Sensed quantities whose last reading was missing or outside of its range.
+    unknown: Vec<bool>,
     tick: u64,
 }
 
@@ -82,8 +84,8 @@ impl<'a> Executor<'a> {
         if let Some(c) = agent.start.iter().find(|c| !holds(c, &values, &[])) {
             return Err(StartError::NotReady(c.text.clone()));
         }
-        let allowed = vec![None; agent.quantities.len()];
-        Ok(Executor { agent, values, allowed, tick: 0 })
+        let n = agent.quantities.len();
+        Ok(Executor { agent, values, allowed: vec![None; n], unknown: vec![false; n], tick: 0 })
     }
 
     pub fn agent(&self) -> &Agent {
@@ -171,7 +173,12 @@ impl<'a> Executor<'a> {
             });
         }
         record.fallback = chosen.is_none();
-        let (action, args) = chosen.unwrap_or((&agent.actions[agent.fallback], vec![]));
+        let (action, args) = chosen.unwrap_or_else(|| {
+            // Within the assumptions it is proved that one is allowed. Outside of them
+            // a value that nobody knows is no reason to do anything.
+            let known = |c: &Condition| !c.atom.expr.terms.keys().any(|v| matches!(v, Var::Now(i) if self.unknown[*i]));
+            (&agent.actions[agent.fallback.pick(|c| known(c) && holds(c, values, &[]))], vec![])
+        });
         record.action = action.name.clone();
         record.args = action.params.iter().zip(&args).map(|(p, v)| (p.name.clone(), v.to_f64())).collect();
 
@@ -187,7 +194,9 @@ impl<'a> Executor<'a> {
             if !matches!(q.kind, Kind::Sense { .. }) {
                 continue;
             }
-            match world.sense(&q.name) {
+            let reading = world.sense(&q.name);
+            self.unknown[i] = reading.is_none_or(|v| q.range.is_some_and(|r| !within(v, r)));
+            match reading {
                 None => record.breaches.push(format!("no reading for `{}`", q.name)),
                 Some(v) => {
                     if let Some((lo, hi)) = self.allowed[i].filter(|r| !within(v, *r)) {

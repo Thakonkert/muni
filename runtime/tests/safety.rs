@@ -10,6 +10,7 @@ const CART: &str = include_str!("../../examples/cart.muni");
 const TANK: &str = include_str!("../../examples/tank.muni");
 const ROOM: &str = include_str!("../../examples/room.muni");
 const BATTERY: &str = include_str!("../../examples/battery.muni");
+const HEAT_PUMP: &str = include_str!("../../examples/heat_pump.muni");
 const COMPANION: &str = include_str!("../../examples/companion.muni");
 
 /// Answers with whatever is most likely to cause trouble.
@@ -64,7 +65,7 @@ fn assert_safe(records: &[TickRecord], src: &str) {
 
 #[test]
 fn a_hostile_intuition_layer_cannot_break_the_invariants() {
-    for src in [OBSERVER, GRIPPER, COMPANION, ROOM, BATTERY, TANK, CART] {
+    for src in [OBSERVER, GRIPPER, COMPANION, ROOM, BATTERY, TANK, CART, HEAT_PUMP] {
         let report = check(src);
         for seed in 0..30 {
             for d in [Disturbance::Random, Disturbance::Worst, Disturbance::None] {
@@ -306,4 +307,114 @@ fn several_fallbacks_run_together() {
             assert_eq!(r.action, "step_back and slow_down");
         }
     }
+}
+
+/// Gives one list of readings after the other, for `x` and `y`.
+struct Script(std::vec::IntoIter<[Option<&'static str>; 2]>, [Option<&'static str>; 2]);
+impl Script {
+    fn new(readings: Vec<[Option<&'static str>; 2]>) -> Script {
+        let mut all = readings.into_iter();
+        let first = all.next().unwrap();
+        Script(all, first)
+    }
+}
+impl World for Script {
+    fn sense(&mut self, q: &str) -> Option<Rat> {
+        self.1[(q == "y") as usize].map(|v| Rat::parse_decimal(v).unwrap())
+    }
+    fn act(&mut self, _: &Command) {
+        self.1 = self.0.next().unwrap_or(self.1);
+    }
+}
+
+#[test]
+fn the_first_allowed_fallback_runs() {
+    let src = "agent F { state: observed.seeing intent: aligned.careful
+        sense x: ratio in 0..10
+        sense y: ratio in 0..10 drift 1
+        reflex low requires x < 5 {}
+        reflex high requires x >= 4 and x < 9 {}
+        reflex top requires x >= 9 {}
+        fallback low else high else top
+        reflex left requires y < 5 {}
+        reflex right {}
+        fallback left else right }";
+    let report = check(src);
+    assert!(report.is_proved(), "{:?}", report.diagnostics);
+    let some = |x, y| [Some(x), Some(y)];
+    let steps = [
+        (some("4", "4.5"), "low and left"), // the first of two that are allowed
+        (some("5", "5"), "high and right"),
+        (some("9", "4"), "top and left"),
+        // `x` is unknown, so nothing that asks about it is allowed, although the last
+        // reading would have allowed the first one. The other line goes on.
+        (some("1", "4"), "low and left"),
+        ([None, Some("4")], "top and left"),
+        // The same for a value that cannot be.
+        (some("1", "4"), "low and left"),
+        (some("11", "4"), "top and left"),
+        (some("-1", "4"), "top and left"),
+        // It is known again.
+        (some("6", "4"), "high and left"),
+        // This moved faster than assumed, but it is the best that is known.
+        (some("6", "8"), "high and right"),
+        (some("6", "1"), "high and left"),
+        ([Some("6"), None], "high and right"),
+    ];
+    let mut world = Script::new(steps.iter().map(|s| s.0).collect());
+    let mut ex = Executor::start(&report, None, &mut world).unwrap();
+    for (i, (reading, expected)) in steps.iter().enumerate() {
+        let r = ex.step(&mut world, &mut ReferenceLayer).unwrap();
+        assert!(r.fallback && r.action == *expected, "step {i}, {reading:?}: {r:?}");
+    }
+}
+
+/// Random fallbacks with an order. Whatever is accepted always has one that is
+/// allowed, and stays safe.
+#[test]
+fn accepted_random_orders_are_safe() {
+    let mut rng = Hostile(5);
+    let (mut accepted, mut rejected) = (0, 0);
+    for seed in 0..600 {
+        let mut n = |lo: u64, hi: u64| lo + rng.next() % (hi - lo + 1);
+        let src = format!(
+            "agent R {{ state: observed.seeing intent: aligned.careful
+               sense x: ratio in 0..100 drift {drift}
+               var rested: ratio = 2
+               start when x >= 40 and x <= 60
+               reflex up requires x <= {a} and rested >= {pause} {{ x += {push} rested = 0 }}
+               reflex down requires x >= {b} {{ x -= {push} rested = {after} }}
+               reflex wait requires x >= {c} {{ rested += 1 }}
+               fallback up else down else wait
+               action wander(by: ratio in 0..5) requires x >= 50 and x <= 60 {{ x += by }}
+               perceive p {{ when x is sensed with \"a\" {{ intend wander }} when x >= 45 {{ intend wait }} }}
+               invariant s {{ assert x >= 20 assert x <= 80 assert x >= {d} when rested < {pause} }} }}",
+            drift = n(0, 4), a = n(28, 60), pause = n(0, 2), push = n(3, 9), b = n(45, 75), after = n(0, 2), c = n(20, 30), d = n(24, 36),
+        );
+        let report = check(&src);
+        assert!(report.program.is_some(), "the template is broken: {:?}", report.diagnostics);
+        if !report.is_proved() {
+            rejected += 1;
+            continue;
+        }
+        accepted += 1;
+        let agent = &report.program.as_ref().unwrap().agents[0];
+        for d in [Disturbance::Worst, Disturbance::Random] {
+            let records = run(&report, d, seed, 150, &mut Hostile(seed + 1));
+            assert_safe(&records, &src);
+            for r in records.iter().filter(|r| r.fallback) {
+                let values: Vec<Rat> = agent.quantities.iter().map(|q| Rat::from_f64(r.values[&q.name]).unwrap()).collect();
+                let action = agent.actions.iter().find(|a| a.name == r.action).unwrap();
+                let fits = action.requires.iter().all(|c| {
+                    let left = c.atom.expr.eval(|v| match v {
+                        muni_compiler::linear::Var::Now(i) => values[i],
+                        _ => Rat::ZERO,
+                    });
+                    left.unwrap().to_f64() >= -1e-9
+                });
+                assert!(fits, "`{}` ran without being allowed: {r:?}\n{src}", r.action);
+            }
+        }
+    }
+    assert!(accepted > 40 && rejected > 40, "unbalanced: {accepted} accepted, {rejected} rejected");
 }

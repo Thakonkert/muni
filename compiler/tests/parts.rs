@@ -157,10 +157,51 @@ fn several_fallbacks_are_joined() {
     let two = "var a: ratio in 0..1 = 0 var b: ratio in 0..1 = 0 reflex x { a = 0 } reflex y { b = 0 } fallback x fallback y";
     accepts(&agent(two));
     let program = check(&agent(two)).program.unwrap();
-    let f = &program.agents[0].actions[program.agents[0].fallback];
+    let f = &program.agents[0].actions[program.agents[0].fallback.together[0]];
     assert_eq!((f.name.as_str(), f.effects.len()), ("x and y", 2));
     rejects(&agent(&two.replace("b = 0 }", "a = 1 }")), "`x` and `y` both change `a`");
     rejects(&agent(&two.replace("fallback y", "fallback x")), "`x` is defined twice");
+}
+
+#[test]
+fn every_fallback_line_picks_for_itself() {
+    let lines = "sense x: ratio in 0..1 var a: ratio in 0..1 = 0 var b: ratio in 0..1 = 0
+        reflex a0 requires x < 0.5 { a = 0 } reflex a1 { a = 1 }
+        reflex b0 requires x < 0.2 { b = 0 } reflex b1 requires x < 0.7 { b = 0.5 } reflex b2 { b = 1 }
+        fallback a0 else a1 fallback b0 else b1 else b2";
+    accepts(&agent(lines));
+    let program = check(&agent(lines)).program.unwrap();
+    let a = &program.agents[0];
+    let names: Vec<&str> = a.fallback.together.iter().map(|i| a.actions[*i].name.as_str()).collect();
+    assert_eq!(names, ["a0 and b0", "a0 and b1", "a0 and b2", "a1 and b0", "a1 and b1", "a1 and b2"]);
+    // Every reflex of one line runs with every reflex of the other.
+    rejects(&agent(&lines.replace("b2 { b = 1 }", "b2 { a = 1 }")), "`a0` and `b2` both change `a`");
+    rejects(&agent(&lines.replace("b2 {", "b2 requires x < 0.9 {")), "no fallback is allowed");
+    let both = "invariant s { assert a + b <= 1.9 }";
+    rejects(&agent(&format!("{lines} {both}")), "holds after `a1 and b2`");
+    // The conditions of all lines are known when they run together.
+    let needs = "sense gap: length in 0m..5m drift 0.1m start when gap >= 2m and gap <= 3m
+        var light: ratio in 0..1 = 0
+        reflex off { light = 0 }
+        reflex far requires gap < 2.5m { gap += 0.2m } reflex near requires gap >= 2.5m { gap -= 0.2m }
+        fallback off fallback far else near
+        guard gap >= 2.1m and gap <= 2.9m
+        invariant between { assert gap >= 2m assert gap <= 3m }";
+    accepts(&agent(needs));
+    let many: String = (0..7).map(|i| format!("var v{i}: ratio in 0..1 = 0 reflex p{i} requires v{i} < 1 {{ v{i} = 0 }} reflex q{i} {{ v{i} = 0 }} fallback p{i} else q{i}\n")).collect();
+    rejects(&agent(&many), "in more than 100 ways");
+}
+
+#[test]
+fn the_fallback_is_not_guarded_whatever_its_order() {
+    let lines = "sense gap: length in 0m..5m drift 0.1m start when gap >= 1m
+        var light: ratio in 0..1 = 0
+        reflex far { gap += 0.2m }
+        reflex dim requires light >= 0.5 { light = 0 } reflex dark { light = 0 }
+        fallback far fallback dim else dark
+        guard gap >= 1.1m
+        invariant safe { assert gap >= 1m }";
+    accepts(&agent(lines));
 }
 
 #[test]

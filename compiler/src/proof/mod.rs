@@ -14,7 +14,7 @@ pub use team::prove_team;
 
 use crate::diag::{Diagnostic, Severity, Span};
 use crate::linear::{Atom, Lin, Var};
-use crate::model::{Action, Agent, Assert, Condition, Kind};
+use crate::model::{Action, Agent, Assert, Condition, Kind, Turn};
 use crate::rational::Rat;
 use kernel::{Certificate, Problem, Split};
 use prover::Outcome;
@@ -72,8 +72,12 @@ fn prove_all(agent: &Agent, diags: &mut Vec<Diagnostic>, proofs: &mut Vec<Proof>
         goal(agent, &start, &atom, &[], |v| v, Claim { text: &text, span, action: None, help: None }, diags, proofs)?;
     }
 
+    for line in &agent.fallback.lines {
+        fallback_fits(agent, line, diags, proofs)?;
+    }
+
     // Each action: the invariants hold before it, and must hold after it.
-    for action in &agent.actions {
+    for (index, action) in agent.actions.iter().enumerate() {
         let mut step = Problem::default();
         step.atoms.extend(ranges(agent, Var::Now, false)?);
         for a in &agent.asserts {
@@ -81,7 +85,11 @@ fn prove_all(agent: &Agent, diags: &mut Vec<Diagnostic>, proofs: &mut Vec<Proof>
         }
         step.atoms.extend(action.requires.iter().map(|c| c.atom.clone()));
         step.atoms.extend(atoms_of_params(action)?);
-        if matches!(prover::solve(&step), Outcome::Refuted(_)) {
+        // One of several fallbacks can be meant for broken assumptions only.
+        let f = &agent.fallback;
+        let one_of_several = f.together.len() > 1
+            && (f.together.contains(&index) || f.lines.iter().flatten().any(|t| t.reflex == index));
+        if !one_of_several && matches!(prover::solve(&step), Outcome::Refuted(_)) {
             diags.push(
                 Diagnostic::warning(action.span, format!("`{}` can never run", action.name))
                     .help("its `requires` contradicts the invariants or the declared ranges"),
@@ -106,6 +114,54 @@ fn prove_all(agent: &Agent, diags: &mut Vec<Diagnostic>, proofs: &mut Vec<Proof>
         }
     }
     Some(())
+}
+
+/// Proves that in every allowed situation the `requires` of at least one of these
+/// reflexes is true, by refuting that all of them are false.
+fn fallback_fits(agent: &Agent, line: &[Turn], diags: &mut Vec<Diagnostic>, proofs: &mut Vec<Proof>) -> Option<()> {
+    if line.iter().any(|t| t.requires.is_empty()) {
+        return Some(());
+    }
+    let mut p = Problem { atoms: ranges(agent, Var::Now, false)?, splits: vec![] };
+    for a in &agent.asserts {
+        assume(a, &mut p)?;
+    }
+    for turn in line {
+        // One false condition is enough to keep a reflex from running.
+        let mut cases = vec![];
+        for c in &turn.requires {
+            cases.extend(c.atom.negations()?.into_iter().map(|n| vec![n]));
+        }
+        p.splits.push(Split { cases });
+    }
+    let names: Vec<String> = line.iter().map(|t| format!("`{}`", t.name)).collect();
+    let (names, span) = (names.join(", "), line[0].span.to(line[line.len() - 1].span));
+    match prover::solve(&p) {
+        Outcome::Refuted(certificate) => match kernel::check(&p, &certificate) {
+            Ok(()) => proofs.push(Proof {
+                claim: format!("a fallback is allowed in every situation: {names}"),
+                problem: p,
+                certificate,
+            }),
+            Err(why) => diags.push(rejected_by_kernel(span, &why)),
+        },
+        Outcome::Possible(mut model) => {
+            let about: BTreeSet<Var> = line.iter().flat_map(|t| &t.requires).flat_map(|c| c.atom.expr.terms.keys().copied()).collect();
+            // The prover leaves out what is zero.
+            about.iter().for_each(|v| _ = model.entry(*v).or_insert(Rat::ZERO));
+            diags.push(
+                Diagnostic::error(span, "there are situations in which no fallback is allowed")
+                    .note(format!("counterexample: {}", describe(agent, None, &about, &model)))
+                    .help("name another reflex that is allowed then, as in `fallback heat else cool else wait`, or add an invariant that excludes this"),
+            );
+        }
+        Outcome::GaveUp => diags.push(too_large(span)),
+    }
+    Some(())
+}
+
+fn rejected_by_kernel(span: Span, why: &impl std::fmt::Debug) -> Diagnostic {
+    Diagnostic::error(span, format!("internal error: the kernel rejected a proof ({why:?}), so this is not proved"))
 }
 
 /// What is known about the parameters of an action.
@@ -262,10 +318,7 @@ fn goal(
                 problem: p,
                 certificate,
             }),
-            Err(why) => diags.push(Diagnostic::error(
-                claim.span,
-                format!("internal error: the kernel rejected a proof ({why:?}), so this is not proved"),
-            )),
+            Err(why) => diags.push(rejected_by_kernel(claim.span, &why)),
         },
         Outcome::Possible(model) => {
             let help = claim.help.unwrap_or_else(|| match claim.action {
@@ -277,7 +330,7 @@ fn goal(
             });
             diags.push(
                 Diagnostic::error(claim.span, format!("cannot prove that `{}` holds {place}", claim.text))
-                    .note(format!("counterexample: {}", describe(agent, claim.action, &p, &model)))
+                    .note(format!("counterexample: {}", describe(agent, claim.action, &relevant(&p), &model)))
                     .help(help),
             );
         }
@@ -286,9 +339,8 @@ fn goal(
     Some(())
 }
 
-/// Lists the values that matter: those that occur in the counterexample.
-fn describe(agent: &Agent, action: Option<&Action>, p: &Problem, model: &BTreeMap<Var, Rat>) -> String {
-    let relevant = relevant(p);
+/// Lists the values of a counterexample that matter.
+fn describe(agent: &Agent, action: Option<&Action>, relevant: &BTreeSet<Var>, model: &BTreeMap<Var, Rat>) -> String {
     let mut parts = vec![];
     for (v, value) in model.iter().filter(|(v, _)| relevant.contains(v)) {
         parts.push(match *v {

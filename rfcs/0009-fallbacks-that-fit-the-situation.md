@@ -1,6 +1,6 @@
 # RFC 0009: Fallbacks that fit the situation
 
-Status: proposed
+Status: accepted, implemented after version 0.3.1
 
 ## Problem
 
@@ -53,8 +53,8 @@ One claim is new: **in every allowed situation, at least one of them is allowed.
 
 ```text
 error: there are situations in which no fallback is allowed
-   = counterexample: room.temperature = 18.2degC, since.cooling = 0min
-   = help: let one of them run here, or add an invariant that excludes this
+   = counterexample: room.temperature = 18.25degC, since.heating = 0s, since.cooling = 0s
+   = help: name another reflex that is allowed then, as in `fallback heat else cool else wait`, or add an invariant that excludes this
 ```
 
 The second kind of help matters. Here it leads to something that the author has to know anyway: while the compressor rests, the room must be far enough from the limit that it may have to turn to.
@@ -84,11 +84,11 @@ So the last place belongs to what is best when nothing is known.
 
 ### Together with other features
 
-- **Several `fallback` lines** still run together, so that every part can bring its own. Each line picks for itself. A reflex of one line cannot change a quantity that any reflex of another line changes, and every combination is proved.
+- **Several `fallback` lines** still run together, so that every part can bring its own. Each line picks for itself. A reflex of one line cannot change a quantity that any reflex of another line changes, and every combination is proved. There can be up to 100 of them.
 - **Guards** are not added to the reflexes of a fallback, as before.
 - **Teams** need nothing new. Each member always has an allowed fallback of its own.
 - **Rules** can still suggest each of the reflexes.
-- **Warnings** say when a reflex can never have its turn, for example because an earlier one is always allowed.
+- **A warning** says when a reflex can never have its turn, because an earlier one is always allowed. A reflex that only fits situations outside of the invariants gets no warning, because it can be meant for broken assumptions.
 
 `else` only has a meaning after the name of a reflex in a `fallback`. It is not reserved, so existing names stay valid.
 
@@ -104,10 +104,9 @@ Outside of the assumptions nothing was promised before and nothing is promised n
 
 ## What was tried
 
-A prototype has everything above except for several `fallback` lines and the warnings. It is not part of this repository.
+This was measured with a prototype, before the RFC was accepted. A complete program is in [`examples/heat_pump.muni`](../examples/heat_pump.muni).
 
-- The room above is proved in 3 milliseconds. Without `else wait`, or without the invariants about the rest, it is rejected with the message above.
-- All existing tests pass, after one of them was adapted to the new type of a field.
+- The room above is proved in 3 milliseconds. Without `else wait`, or without the invariants about the rest, it is rejected.
 - We ran a larger version of the room, with ventilation as a second agent, in a simulator with 20 times two days per situation. Its assumptions were broken on purpose, and we counted the five-minute steps with a temperature below 18 degrees or a compressor that did not rest.
 
 | Out of 11,520 steps | One fallback | Heating in order, ventilation as before | Both in order |
