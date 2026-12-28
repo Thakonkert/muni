@@ -50,7 +50,7 @@ agent Companion {
 - The parts of `std.space`, and `slow_near`, need `tick`.
 - `approach`, `notice_stress` and `slow_near` need `keep_distance`, with the same `other`.
 - Give the same value to parameters that have the same name. If numbers do not fit together, the program is rejected.
-- `keep_distance`, `slow_near`, `keep_warm`, `keep_charge` and `keep_level` bring their own `fallback`. `soft_arm`, `soft_hold` and `soft_light` do not, because whether letting go is safe depends on what the agent holds. If you use one of them alone, name the fallback yourself.
+- `keep_distance`, `slow_near`, `keep_warm`, `keep_charge` and `keep_level` bring their own `fallback`. `soft_arm`, `soft_hold` and `soft_light` do not, because whether letting go is safe depends on what the agent holds. If you use one of them alone, name the fallback yourself. Your own `fallback` line runs together with those of the parts.
 - The order of the `use` lines matters. Rules with plain conditions are fully certain, and between those the first one wins. Put `notice_stress` before `approach`, or the agent will come closer to someone who is tense.
 - Only `approach` and `notice_stress` suggest actions. The other parts say what is possible, and your own `perceive` rules decide when. While nothing is suggested, the fallback runs, so an agent with `keep_distance` alone keeps stepping back.
 - Your own actions have to respect the parts. If one changes `distance(self, human)`, it needs a `requires`. If it does not, the part's `guard` holds it back when there is too little room.

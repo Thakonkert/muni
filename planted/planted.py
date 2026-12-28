@@ -18,6 +18,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL = "compiler/src/model.rs"
 KERNEL = "compiler/src/proof/kernel.rs"
 PROOF = "compiler/src/proof/mod.rs"
 TEAM = "compiler/src/proof/team.rs"
@@ -43,6 +44,13 @@ MISTAKES = [
     ("proof: the upper end of a parameter is not considered", PROOF, "&Lin::constant(p.hi), &v)?", "&Lin::constant(p.lo), &v)?"),
     ("proof: the lower range of a var is not proved", PROOF, '            out.push((i, format!("{} >= {}", q.name, q.dim.show(lo)), q.span, low));\n', "            let _ = low;\n"),
     ("proof: only the first claim about an invariant counts", PROOF, "(a.when.iter().chain([&a.claim]))", "a.when.iter().chain([&a.claim]).take(1)"),
+    ("fallback: nobody proves that one is always allowed", PROOF, "if line.iter().any(|t| t.requires.is_empty()) {", "if !line.is_empty() {"),
+    ("fallback: only the first condition can be false", PROOF, "for c in &turn.requires {", "for c in turn.requires.iter().take(1) {"),
+    ("fallback: a reflex that runs together loses its conditions", MODEL, "a.requires.extend(b.requires.iter().cloned());", ""),
+    ("fallback: the last one runs too early", MODEL, "turn.unwrap_or(line.len() - 1)", "turn.map_or(line.len() - 1, |_| line.len() - 1)"),
+    ("fallback: the lines are mixed up", MODEL, "at * line.len() + turn", "at + turn"),
+    ("fallback: a missing reading counts as the last one", RUN, "known(c) && holds(c, values, &[])", "{ let _ = known(c); holds(c, values, &[]) }"),
+    ("fallback: a reading that cannot be counts as known", RUN, "reading.is_none_or(|v| q.range.is_some_and(|r| !within(v, r)))", "reading.is_none()"),
     ("team: only the first of those who act counts", TEAM, "movers.into_iter().collect() }", "movers.into_iter().take(1).collect() }"),
     ("team: what happens without the members is ignored", TEAM, "change = change.add(&v)?;", "let _ = &v;"),
     ("team: falls are not checked", TEAM, "(Atom::ge(&change.add(&limit)?, &Lin::default())?,", "(Atom::ge(&limit, &change)?,"),

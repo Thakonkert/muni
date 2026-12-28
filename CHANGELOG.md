@@ -2,6 +2,20 @@
 
 The rules for what may change are in [RFC 0004](rfcs/0004-versions-and-compatibility.md).
 
+## Not released yet
+
+Programs that were accepted before should still be, and do the same. The two versions gave the same proofs for 24,000 random changes of the examples.
+
+Language:
+
+- A `fallback` can name several reflexes in an order, as in `fallback heat else cool else wait`. The first one that is allowed runs, and it is proved that there always is one ([RFC 0009](rfcs/0009-fallbacks-that-fit-the-situation.md)).
+- The reflex of a `fallback` can have a `requires`, if that is true in every allowed situation.
+- A new example, [a heat pump](examples/heat_pump.muni) whose compressor has to rest before it turns around.
+
+Rust: `Agent::fallback` is a `Fallback` instead of an index.
+
+Intent states and the protocols: no changes.
+
 ## 0.3.1
 
 Programs that were accepted before should still be, and do the same. In a comparison on 220,000 random problems, the new search proved everything that the old one did.

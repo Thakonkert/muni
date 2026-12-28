@@ -7,7 +7,7 @@
 use crate::ast;
 use crate::diag::{closest, Diagnostic, Span};
 use crate::linear::{Lin, Var};
-use crate::model::{duplicate, expect_dim, overflow, Action, Agent, Assert, Condition, Cx, Effect, Kind, Param, Quantity, R};
+use crate::model::{duplicate, expect_dim, overflow, Action, Agent, Assert, Condition, Cx, Effect, Fallback, Kind, Param, Quantity, R};
 use crate::rational::Rat;
 use crate::units::{self, Dim, RATIO};
 use std::collections::BTreeMap;
@@ -215,7 +215,7 @@ pub(crate) fn resolve(src: &str, t: &ast::Team, agents: &[Agent], consts: &BTree
         quantities: vec![],
         start: vec![],
         actions: vec![],
-        fallback: 0,
+        fallback: Fallback::default(),
         rules: vec![],
         asserts: vec![],
         goals: vec![],

@@ -426,7 +426,14 @@ impl Parser {
                 self.expect("}")?;
                 Item::Action { reflex: word == "reflex", name, params, intent, requires, effects }
             }
-            "fallback" => Item::Fallback(self.simple_name("the name of a reflex")?),
+            "fallback" => {
+                let mut names = vec![self.simple_name("the name of a reflex")?];
+                // No item starts with `else`, so it does not have to be reserved.
+                while self.eat_word("else") {
+                    names.push(self.simple_name("the name of a reflex")?);
+                }
+                Item::Fallback(names)
+            }
             "perceive" => {
                 let name = self.simple_name("a name for this block")?;
                 Item::Perceive { name, rules: self.rules()? }

@@ -6,6 +6,7 @@ const CART: &str = include_str!("../../examples/cart.muni");
 const TANK: &str = include_str!("../../examples/tank.muni");
 const ROOM: &str = include_str!("../../examples/room.muni");
 const BATTERY: &str = include_str!("../../examples/battery.muni");
+const HEAT_PUMP: &str = include_str!("../../examples/heat_pump.muni");
 const COMPANION: &str = include_str!("../../examples/companion.muni");
 const REJECTED: &str = include_str!("../../examples/rejected.muni");
 
@@ -67,7 +68,7 @@ fn rejects(from: &str, to: &str, expected: &str) {
 #[test]
 fn examples_behave_as_documented() {
     assert!(check(BASE).is_proved(), "{}", messages(BASE));
-    for src in [OBSERVER, GRIPPER, COMPANION, ROOM, BATTERY, TANK, CART] {
+    for src in [OBSERVER, GRIPPER, COMPANION, ROOM, BATTERY, TANK, CART, HEAT_PUMP] {
         assert!(check(src).is_proved(), "{}", messages(src));
         assert!(check(src).diagnostics.is_empty(), "{}", messages(src));
     }
@@ -232,7 +233,6 @@ fn intent_types_are_enforced() {
     rejects("near(step: length in 0m..0.2m)", "near(step: length in 0m..0.2m): reflex.hold", "constructive intent");
     rejects("reflex back", "reflex back(x: length in 0m..1m)", "cannot have parameters");
     rejects("fallback back", "fallback near", "cannot be the fallback");
-    rejects("reflex back {", "reflex back requires gap > 2m {", "cannot be the fallback");
     rejects("aligned.careful", "aligned.carefull", "did you mean `aligned.careful`");
 }
 
@@ -279,7 +279,7 @@ fn damaged_input_never_panics() {
         (seed % n as u64) as usize
     };
     let extra: Vec<char> = "{}()\"..+-*/=<>é무0m9%\n ".chars().collect();
-    for src in [OBSERVER, GRIPPER, COMPANION, PARTS, REJECTED] {
+    for src in [OBSERVER, GRIPPER, COMPANION, PARTS, REJECTED, HEAT_PUMP] {
         for _ in 0..400 {
             let mut chars: Vec<char> = src.chars().collect();
             for _ in 0..=next(4) {
@@ -297,4 +297,78 @@ fn damaged_input_never_panics() {
     for s in ["(".repeat(100_000), "-".repeat(100_000), format!("1{}", "+1".repeat(100_000)), "9".repeat(80)] {
         assert!(!check(&format!("const X = {s}")).is_proved());
     }
+}
+
+/// Two reflexes that together fit every allowed situation, and hardly so.
+const TURNS: &str = "agent T { state: observed.seeing intent: aligned.careful
+  sense x: length in 0m..10m drift 0.5m
+  start when x >= 2m and x <= 8m
+  reflex up requires x < 5m { x += 1m }
+  reflex down requires x >= 5m { x -= 1m }
+  fallback up else down
+  invariant s { assert x >= 2m assert x <= 8m }
+}";
+
+#[test]
+fn a_fallback_with_an_order_fits_every_situation() {
+    let turns = |from: &str, to: &str| {
+        assert!(TURNS.contains(from), "no `{from}`");
+        messages(&TURNS.replace(from, to))
+    };
+    let none = "there are situations in which no fallback is allowed";
+    assert_eq!(messages(TURNS), "");
+    // A gap of a single point is found, and an overlap is fine.
+    let gap = turns("x >= 5m {", "x > 5m {");
+    assert!(gap.contains(none) && gap.contains("counterexample: x = 5m\n"), "{gap}");
+    assert_eq!(turns("x >= 5m {", "x >= 4m {"), "");
+    // The example shows everything that the reflexes ask about, even if it is zero.
+    let src = TURNS.replace("x < 5m {", "x < 5m and rested >= 1 {").replace("  start", "  var rested: ratio in 0..1 = 1 start");
+    assert!(messages(&src).contains("rested = 0"), "{}", messages(&src));
+    // Every condition of every reflex counts.
+    assert!(turns("x >= 5m {", "x >= 5m and x <= 7m {").contains(none));
+    assert!(turns("x < 5m {", "x > 2m and x < 5m {").contains(none));
+    assert!(turns("x < 5m {", "x == 3m {").contains(none));
+    // What the invariants and ranges exclude does not matter.
+    assert_eq!(turns("x >= 5m {", "x >= 5m and x <= 8m {"), "");
+    // An order does not make an unsafe reflex safe.
+    let unsafe_reflex = turns("x < 5m { x += 1m }", "x < 5m { x += 0.4m }");
+    assert!(unsafe_reflex.contains("`x >= 2m` holds after `up`"), "{unsafe_reflex}");
+    // One reflex can have conditions too, if they are always true.
+    let one = |requires: &str| messages(&BASE.replace("reflex back {", &format!("reflex back requires {requires} {{")));
+    assert_eq!(one("gap >= 0.5m"), "");
+    assert!(one("gap > 2m").contains(none), "{}", one("gap > 2m"));
+}
+
+#[test]
+fn a_fallback_lists_reflexes_that_get_their_turn() {
+    let turns = |line: &str| messages(&TURNS.replace("fallback up else down", line));
+    let rest = "reflex rest { x += 5m - x } fallback";
+    // Only what comes after a reflex that is always allowed is pointless.
+    assert_eq!(turns(&format!("{rest} up else rest")), "");
+    let late = turns(&format!("{rest} rest else up"));
+    assert!(late.contains("warning: `up` can never have its turn") && late.contains("`rest` comes before it"), "{late}");
+    // This one is only for broken assumptions.
+    assert_eq!(turns("reflex far_up requires x < 1m { x += 3m } fallback far_up else up else down"), "");
+    assert!(turns("fallback up else down else up").contains("`up` is defined twice"));
+    assert!(turns("fallback up else").contains("expected the name of a reflex"));
+    assert!(turns("action go {} fallback up else go").contains("`go` cannot be the fallback"));
+    // `else` is an ordinary name everywhere else.
+    assert_eq!(turns("var else: ratio in 0..1 = 0 fallback up else down"), "");
+}
+
+#[test]
+fn an_agent_can_get_stuck_in_a_fallback_with_an_order() {
+    let src = |back: &str| format!(
+        "agent T {{ state: observed.seeing intent: aligned.careful
+           sense x: ratio in 0..1
+           var fuel: ratio in 0..1 = 1
+           reflex a requires x < 0.5 {{}}
+           reflex b requires x >= 0.5 {{ {back} }}
+           action burn requires fuel >= 0.5 {{ fuel -= 0.5 }}
+           fallback a else b }}"
+    );
+    let stuck = messages(&src(""));
+    assert!(stuck.contains("`T` can get stuck") && stuck.contains("only the fallback runs"), "{stuck}");
+    // It is enough that one of them brings it back.
+    assert_eq!(messages(&src("fuel = 1")), "");
 }

@@ -10,6 +10,9 @@ use crate::team::{self, Team};
 use crate::units::{self, Dim, RATIO};
 use std::collections::{BTreeMap, HashSet};
 
+/// Each way in which several `fallback` lines can run together is proved on its own.
+const MAX_FALLBACKS: usize = 100;
+
 #[derive(Clone, Debug)]
 pub struct Program {
     pub agents: Vec<Agent>,
@@ -28,14 +31,44 @@ pub struct Agent {
     pub quantities: Vec<Quantity>,
     pub start: Vec<Condition>,
     pub actions: Vec<Action>,
-    /// Index of the reflex that is always safe to run.
-    pub fallback: usize,
+    pub fallback: Fallback,
     pub rules: Vec<Rule>,
     pub asserts: Vec<Assert>,
     pub goals: Vec<Goal>,
     pub span: Span,
     /// Position of the closing brace, where new items can be added.
     pub close: Span,
+}
+
+/// What runs when nothing else may.
+#[derive(Clone, Debug, Default)]
+pub struct Fallback {
+    /// One for each `fallback` line, with its reflexes in order. Each line picks one.
+    pub lines: Vec<Vec<Turn>>,
+    /// The action for every pick of one reflex per line. The last line changes fastest.
+    pub together: Vec<usize>,
+}
+
+/// A reflex in the order of a `fallback`.
+#[derive(Clone, Debug)]
+pub struct Turn {
+    pub reflex: usize,
+    pub name: String,
+    /// Without guards, because the fallback is not guarded.
+    pub requires: Vec<Condition>,
+    pub span: Span,
+}
+
+impl Fallback {
+    /// The action to run. In each line this is the first reflex for which every
+    /// condition is `true`, or else the last one.
+    pub fn pick(&self, is_true: impl Fn(&Condition) -> bool) -> usize {
+        let at = self.lines.iter().fold(0, |at, line| {
+            let turn = line.iter().position(|t| t.requires.iter().all(&is_true));
+            at * line.len() + turn.unwrap_or(line.len() - 1)
+        });
+        self.together[at]
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -343,7 +376,7 @@ impl Cx<'_> {
     fn agent(&mut self, a: &ast::Agent, parts: &[ast::Part], errors: &mut Vec<Diagnostic>) -> R<Agent> {
         // Settings and quantities first, so that items can appear in any order.
         let (mut state, mut intent, mut confidence) = (None, None, None);
-        let mut fallbacks: Vec<&Name> = vec![];
+        let mut fallbacks: Vec<&Vec<Name>> = vec![];
         for (item, _) in &a.items {
             if let Item::Tick(e) = item {
                 let v = self.constant_of(e, units::type_named("time").unwrap_or(RATIO))?;
@@ -377,11 +410,13 @@ impl Cx<'_> {
                     }
                     confidence = Some(v);
                 }
-                Item::Fallback(n) => {
-                    if fallbacks.iter().any(|f| f.text == n.text) {
-                        return Err(duplicate(n));
+                Item::Fallback(names) => {
+                    for (i, n) in names.iter().enumerate() {
+                        if fallbacks.iter().copied().flatten().chain(&names[..i]).any(|f| f.text == n.text) {
+                            return Err(duplicate(n));
+                        }
                     }
-                    fallbacks.push(n);
+                    fallbacks.push(names);
                 }
                 Item::Sense { name, ty, range, drift } => {
                     let dim = self.ty(ty)?;
@@ -435,11 +470,11 @@ impl Cx<'_> {
         if fallbacks.is_empty() {
             return Err(missing(
                 "fallback",
-                "name a reflex that is safe in every allowed situation, as in `fallback retreat`",
+                "name a reflex that is safe in every allowed situation, as in `fallback retreat`, or several, as in `fallback heat else cool else wait`",
             ));
         }
-        let fallback_index = self.join_fallbacks(&fallbacks, &mut actions)?;
-        self.add_guards(&items, fallback_index, &mut actions)?;
+        let fallback = self.fallback(&fallbacks, &mut actions)?;
+        self.add_guards(&items, &fallback, &mut actions)?;
 
         let mut out = Agent {
             name: a.name.text.clone(),
@@ -450,7 +485,7 @@ impl Cx<'_> {
             quantities: vec![],
             start: vec![],
             actions,
-            fallback: fallback_index,
+            fallback,
             rules: vec![],
             asserts: vec![],
             goals: vec![],
@@ -467,38 +502,67 @@ impl Cx<'_> {
         Ok(out)
     }
 
-    /// Finds the fallback. Several of them run together, as one more reflex that
-    /// no rule can name, so that every part can bring its own.
-    fn join_fallbacks(&self, names: &[&Name], actions: &mut Vec<Action>) -> R<usize> {
-        let mut joined: Option<Action> = None;
-        for n in names {
-            let i = find_action(actions, n)?;
-            let f = &actions[i];
-            if !f.is_reflex() || !f.requires.is_empty() {
-                return Err(Diagnostic::error(n.span, format!("`{}` cannot be the fallback", f.name))
-                    .help("the fallback runs when nothing else is allowed, so it must be a `reflex` without `requires`"));
+    /// Finds the reflexes of every `fallback` line. If there are several lines, they
+    /// run together, as more reflexes that no rule can name, so that every part can
+    /// bring its own.
+    fn fallback(&self, lines: &[&Vec<Name>], actions: &mut Vec<Action>) -> R<Fallback> {
+        let mut out = Fallback::default();
+        for names in lines {
+            let mut line = vec![];
+            for n in *names {
+                let reflex = find_action(actions, n)?;
+                let f = &actions[reflex];
+                if !f.is_reflex() {
+                    return Err(Diagnostic::error(n.span, format!("`{}` cannot be the fallback", f.name))
+                        .help("no intuition layer has a say in the fallback, so it must be a `reflex`"));
+                }
+                line.push(Turn { reflex, name: f.name.clone(), requires: f.requires.clone(), span: n.span });
             }
-            if names.len() == 1 {
-                return Ok(i);
+            for (a, b) in out.lines.iter().flatten().flat_map(|a| line.iter().map(move |b| (a, b))) {
+                let (x, y) = (&actions[a.reflex], &actions[b.reflex]);
+                if let Some(e) = y.effects.iter().find(|e| x.effects.iter().any(|o| o.target == e.target)) {
+                    let what = &self.quantities[e.target].name;
+                    return Err(Diagnostic::error(b.span, format!("the fallbacks `{}` and `{}` both change `{what}`", a.name, b.name))
+                        .help("they run together, so write one reflex that does the right thing for both"));
+                }
             }
-            let Some(j) = &mut joined else {
-                joined = Some(f.clone());
-                continue;
-            };
-            if let Some(e) = f.effects.iter().find(|e| j.effects.iter().any(|o| o.target == e.target)) {
-                let what = &self.quantities[e.target].name;
-                return Err(Diagnostic::error(n.span, format!("the fallbacks `{}` and `{}` both change `{what}`", j.name, f.name))
-                    .help("they run together, so write one reflex that does the right thing for both"));
-            }
-            j.name = format!("{} and {}", j.name, f.name);
-            j.effects.extend(f.effects.iter().cloned());
+            out.lines.push(line);
         }
-        actions.extend(joined);
-        Ok(actions.len() - 1)
+        let choices = out.lines.iter().try_fold(1usize, |n, l| n.checked_mul(l.len()));
+        if choices.is_none_or(|n| n > MAX_FALLBACKS) {
+            return Err(Diagnostic::error(lines[0][0].span, format!("these fallbacks can run together in more than {MAX_FALLBACKS} ways"))
+                .help("write fewer of them, or name fewer reflexes in each"));
+        }
+        if let [line] = &out.lines[..] {
+            out.together = line.iter().map(|t| t.reflex).collect();
+            return Ok(out);
+        }
+        let mut joined: Vec<Action> = vec![];
+        for line in &out.lines {
+            let next = line.iter().map(|t| actions[t.reflex].clone());
+            if joined.is_empty() {
+                joined = next.collect();
+                continue;
+            }
+            let next: Vec<Action> = next.collect();
+            joined = (joined.iter())
+                .flat_map(|a| next.iter().map(move |b| (a, b)))
+                .map(|(a, b)| {
+                    let mut a = a.clone();
+                    a.name = format!("{} and {}", a.name, b.name);
+                    a.requires.extend(b.requires.iter().cloned());
+                    a.effects.extend(b.effects.iter().cloned());
+                    a
+                })
+                .collect();
+        }
+        out.together = (actions.len()..actions.len() + joined.len()).collect();
+        actions.append(&mut joined);
+        Ok(out)
     }
 
     /// Adds each guard to the actions that leave alone what it is about.
-    fn add_guards(&self, items: &[(Item, Span)], fallback: usize, actions: &mut [Action]) -> R<()> {
+    fn add_guards(&self, items: &[(Item, Span)], fallback: &Fallback, actions: &mut [Action]) -> R<()> {
         for (item, _) in items {
             let Item::Guard(conditions) = item else { continue };
             for c in self.conditions(conditions)? {
@@ -507,7 +571,7 @@ impl Cx<'_> {
                     return Err(Diagnostic::error(c.span, "a guard must be about something that can change"));
                 }
                 for (i, a) in actions.iter_mut().enumerate() {
-                    if i != fallback && !a.effects.iter().any(|e| about(e.target)) {
+                    if !fallback.together.contains(&i) && !a.effects.iter().any(|e| about(e.target)) {
                         a.requires.push(c.clone());
                     }
                 }

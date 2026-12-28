@@ -235,7 +235,7 @@ impl Values {
                     .map(|e| Effect { target: self.quantity(&e.target), op: e.op, value: self.expr(&e.value) })
                     .collect(),
             },
-            Item::Fallback(n) => Item::Fallback(self.plain(n)),
+            Item::Fallback(names) => Item::Fallback(names.iter().map(|n| self.plain(n)).collect()),
             Item::Perceive { name, rules } => {
                 Item::Perceive { name: self.plain(name), rules: rules.iter().map(|r| self.rule(r)).collect() }
             }

@@ -207,7 +207,7 @@ fn total(a: &Assert, whole: &Agent, series: &[Vec<f64>]) -> Option<Value> {
 mod tests {
     use super::*;
 
-    const EXAMPLES: [&str; 7] = [
+    const EXAMPLES: [&str; 8] = [
         include_str!("../../examples/observer.muni"),
         include_str!("../../examples/gripper.muni"),
         include_str!("../../examples/room.muni"),
@@ -215,6 +215,7 @@ mod tests {
         include_str!("../../examples/tank.muni"),
         include_str!("../../examples/cart.muni"),
         include_str!("../../examples/garage.muni"),
+        include_str!("../../examples/heat_pump.muni"),
     ];
 
     #[test]
