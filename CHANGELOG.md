@@ -2,6 +2,21 @@
 
 The rules for what may change are in [RFC 0004](rfcs/0004-versions-and-compatibility.md).
 
+## Not released yet
+
+Proofs:
+
+- Much faster with many sensors. A program with 10 of them that took 6 seconds takes 4 milliseconds. What does not depend on each other is proved separately, and the search skips cases that do not matter.
+- The search for one proof stops after a fixed amount of work, where it could go on for minutes before.
+- `python3 planted/planted.py` puts known mistakes into the trusted code and checks that the tests notice them. Before, they missed 7 of 17. Nothing false is known to have been accepted.
+
+Language:
+
+- Warnings for programs that are proved but may not mean what they seem to, such as an invariant that the range of a sensor already contains. They are listed in [guarantees and limits](spec/guarantees.md#when-a-proof-says-little).
+- An agent that scales a `var` in every tick no longer stops after a while ([RFC 0008](rfcs/0008-short-numbers.md)).
+
+Intent states and the protocols: no changes.
+
 ## 0.3.0
 
 Language:

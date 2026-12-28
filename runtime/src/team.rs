@@ -1,4 +1,4 @@
-use crate::executor::{holds, Executor, Halt, StartError};
+use crate::executor::{holds, shorten, Executor, Halt, StartError};
 use muni_compiler::model::Kind;
 use muni_compiler::team::Team;
 use muni_compiler::{Rat, Report};
@@ -79,6 +79,22 @@ impl<'a> TeamExecutor<'a> {
         self.team
     }
 
+    /// Members that know the same thing under different names get the same number.
+    fn shorten(&mut self) {
+        let mut joint = vec![Rat::ZERO; self.team.joint.quantities.len()];
+        for (m, ex) in self.team.members.iter().zip(&self.members) {
+            for (place, v) in m.places.iter().zip(ex.values()) {
+                joint[*place] = *v;
+            }
+        }
+        shorten(&self.team.joint, &mut joint);
+        for (m, ex) in self.team.members.iter().zip(&mut self.members) {
+            for (place, v) in m.places.iter().zip(ex.values_mut()) {
+                *v = joint[*place];
+            }
+        }
+    }
+
     /// Runs one tick of every member.
     pub fn step(&mut self, world: &mut dyn World, intuition: &mut dyn IntuitionLayer) -> Result<TeamRecord, Halt> {
         // One moment for all: what each member controls, and what the world says.
@@ -110,6 +126,8 @@ impl<'a> TeamExecutor<'a> {
         });
         // One broken assumption is enough: the proof is about all of them together.
         let covered = invariants_hold && records.iter().all(|r| r.breaches.is_empty() && r.invariants_hold);
+
+        self.shorten();
 
         let mut together = Command { action: String::new(), args: vec![], expected: vec![] };
         for (((m, ex), view), record) in self.team.members.iter().zip(&mut self.members).zip(&mut views).zip(&mut records) {

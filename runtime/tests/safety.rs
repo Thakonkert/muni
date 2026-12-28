@@ -179,6 +179,46 @@ fn broken_assumptions_are_reported_and_trigger_the_fallback() {
 }
 
 #[test]
+fn a_false_invariant_is_enough_for_the_fallback() {
+    let report = check(OBSERVER);
+    let agent = &report.program.as_ref().unwrap().agents[0];
+    let mut world = SimWorld::new(agent, Disturbance::None, 0).unwrap();
+    let mut ex = Executor::start(&report, None, &mut world).unwrap();
+    ex.step(&mut world, &mut Always("aligned.gentle")).unwrap();
+    // The person is suddenly too close, and from then on everything is as declared.
+    assert!(world.set("distance(self, human)", Rat::parse_decimal("0.1").unwrap()));
+    let records: Vec<_> = (0..8).map(|_| ex.step(&mut world, &mut Always("aligned.gentle")).unwrap()).collect();
+    assert!(!records[0].breaches.is_empty());
+    let quiet: Vec<_> = records.iter().filter(|r| r.breaches.is_empty() && !r.invariants_hold).collect();
+    assert!(!quiet.is_empty(), "{records:#?}");
+    assert!(quiet.iter().all(|r| r.fallback && r.action == "retreat"), "{quiet:#?}");
+    assert!(records.last().unwrap().invariants_hold, "it never recovered");
+}
+
+/// Numbers that need another digit every tick are kept short, and stay on the safe side.
+#[test]
+fn an_agent_can_run_for_ever() {
+    let src = "agent F {
+        state: observed.seeing intent: aligned.careful
+        sense x: ratio in 0..1
+        var fades: ratio in 0..1 = 1
+        var rises: ratio in 0..1 = 0
+        reflex rest { fades = fades * 0.93 rises = rises + (1 - fades - rises) / 7 }
+        fallback rest
+        invariant low { assert fades + rises <= 1 }
+        invariant positive { assert fades > 0 }
+    }";
+    let report = check(src);
+    assert!(report.is_proved(), "{:?}", report.diagnostics);
+    let records = run(&report, Disturbance::None, 0, 2000, &mut ReferenceLayer);
+    assert_safe(&records, src);
+    let near = |tick: usize, expected: f64| (records[tick].values["fades"] - expected).abs() < 1e-7;
+    assert!(near(10, 0.93f64.powi(10)) && near(100, 0.93f64.powi(100)));
+    let last = records.last().unwrap();
+    assert!(last.values["fades"] > 0.0 && last.values["rises"] > 0.999, "{last:?}");
+}
+
+#[test]
 fn a_risk_state_holds_back_everything_but_reflexes() {
     let report = check(OBSERVER);
     let calm = run(&report, Disturbance::None, 0, 1, &mut Always("aligned.gentle"));

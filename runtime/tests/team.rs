@@ -112,11 +112,40 @@ fn accepted_random_teams_are_safe() {
     assert!(accepted > 20 && rejected > 20, "unbalanced: {accepted} {rejected}");
 }
 
-/// A world in which the fuse of the left charger is shorted: a reading goes missing.
-struct Broken(SimWorld, u32);
+/// What one member scales the other one sees, and both keep the same number.
+#[test]
+fn a_team_can_run_for_ever() {
+    let source = r#"
+agent Lamp {
+  state: observed.seeing intent: aligned.careful
+  var level: ratio in 0..1 = 1
+  reflex dim { level = level * 0.93 }
+  fallback dim
+}
+agent Watcher {
+  state: observed.seeing intent: aligned.careful
+  sense light: ratio in 0..1 drift 0.07
+  reflex watch {}
+  fallback watch
+}
+team Room {
+  agent lamp: Lamp
+  agent watcher: Watcher
+  link lamp.level = watcher.light
+  invariant lit { assert lamp.level > 0 }
+}
+"#;
+    let report = check(source);
+    assert!(report.is_proved(), "{:?}", report.diagnostics);
+    let records = run(&report, Disturbance::None, 0, 1000, &mut ReferenceLayer);
+    assert_safe(&records, source);
+}
+
+/// A world in which a sensor of the left charger breaks: from then on this is its reading.
+struct Broken(SimWorld, u32, Option<Rat>);
 impl World for Broken {
     fn sense(&mut self, q: &str) -> Option<Rat> {
-        if self.1 >= 5 && q == "left.driver.hurry" { None } else { self.0.sense(q) }
+        if self.1 >= 5 && q == "left.driver.hurry" { self.2 } else { self.0.sense(q) }
     }
     fn act(&mut self, c: &Command) {
         self.1 += 1;
@@ -128,10 +157,13 @@ impl World for Broken {
 fn a_broken_assumption_of_one_holds_back_all() {
     let report = check(GARAGE);
     let team = &report.proved_program().unwrap().teams[0];
-    let mut world = Broken(SimWorld::new(&team.joint, Disturbance::None, 1).unwrap(), 0);
-    let mut ex = TeamExecutor::start(&report, None, &mut world).unwrap();
-    for tick in 0..8 {
-        let r = ex.step(&mut world, &mut ReferenceLayer).unwrap();
-        assert_eq!(r.members.values().all(|m| m.fallback), tick >= 5, "{r:#?}");
+    // Either there is no reading, or it is outside its range.
+    for reading in [None, Some(Rat::int(2))] {
+        let mut world = Broken(SimWorld::new(&team.joint, Disturbance::None, 1).unwrap(), 0, reading);
+        let mut ex = TeamExecutor::start(&report, None, &mut world).unwrap();
+        for tick in 0..8 {
+            let r = ex.step(&mut world, &mut ReferenceLayer).unwrap();
+            assert_eq!(r.members.values().all(|m| m.fallback), tick >= 5, "{r:#?}");
+        }
     }
 }

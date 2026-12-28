@@ -1,0 +1,174 @@
+//! Warnings about programs that are proved and still may not mean what they seem
+//! to. Nothing here affects what is accepted.
+
+use super::{assume, atoms_of_params, goal_atoms, mentioned, ranges, transition};
+use crate::diag::Diagnostic;
+use crate::linear::{Atom, Lin, Rel, Var};
+use crate::model::{Agent, Assert, Condition, Kind, RuleTrigger};
+use crate::proof::kernel::Problem;
+use crate::proof::prover::{self, Outcome};
+use std::collections::BTreeSet;
+
+/// Expects an agent that was proved.
+pub fn advise(agent: &Agent, diags: &mut Vec<Diagnostic>) {
+    invariants(agent, &agent.asserts, diags);
+    // Leaving out advice is always correct, so an overflow ends it quietly.
+    let _ = rules(agent, diags);
+    let _ = goals(agent, diags);
+    let _ = one_way(agent, diags);
+}
+
+fn impossible(p: &Problem) -> bool {
+    matches!(prover::solve(p), Outcome::Refuted(_))
+}
+
+/// Invariants that say nothing beyond the declared ranges.
+pub fn invariants(agent: &Agent, asserts: &[Assert], diags: &mut Vec<Diagnostic>) {
+    for a in asserts {
+        let _ = invariant(agent, a, diags);
+    }
+}
+
+fn invariant(agent: &Agent, a: &Assert, diags: &mut Vec<Diagnostic>) -> Option<()> {
+    let mut p = Problem { atoms: ranges(agent, Var::Now, false)?, splits: vec![] };
+    p.atoms.extend(a.when.iter().map(|w| w.atom.clone()));
+    if impossible(&p) {
+        diags.push(
+            Diagnostic::warning(a.claim.span, format!("`{}` never has to hold, because its `when` can never be true", a.claim.text))
+                .help("the `when` contradicts the declared ranges"),
+        );
+        return Some(());
+    }
+    // The range of a `var` is proved, but that of a sensor is only assumed.
+    let mut p = Problem { atoms: ranges(agent, Var::Now, true)?, splits: vec![] };
+    goal_atoms(&a.claim.atom, &a.when, |v| v, &mut p)?;
+    if impossible(&p) {
+        let mut sensed = mentioned(a).into_iter().map(|i| &agent.quantities[i]).filter(|q| matches!(q.kind, Kind::Sense { .. }));
+        let whose = sensed.next().map_or("its sensors".to_string(), |q| format!("`{}`", q.name));
+        diags.push(
+            Diagnostic::warning(a.claim.span, format!("`{}` is assumed here and not proved", a.claim.text))
+                .note(format!("the declared range of {whose} already says it, so it does not hold any action back"))
+                .help("a range is everything that can be measured. Make it as wide as what could really happen"),
+        );
+    }
+    Some(())
+}
+
+/// Everything that is true at any moment.
+fn always(agent: &Agent) -> Option<Problem> {
+    let mut p = Problem { atoms: ranges(agent, Var::Now, false)?, splits: vec![] };
+    for a in &agent.asserts {
+        assume(a, &mut p)?;
+    }
+    Some(p)
+}
+
+fn with(p: &Problem, conditions: &[Condition]) -> Problem {
+    let mut p = p.clone();
+    p.atoms.extend(conditions.iter().map(|c| c.atom.clone()));
+    p
+}
+
+/// Rules that never do anything.
+fn rules(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
+    let always = always(agent)?;
+    for rule in &agent.rules {
+        let when: Vec<Condition> = (rule.triggers.iter())
+            .filter_map(|t| if let RuleTrigger::When(c) = t { Some(c.clone()) } else { None })
+            .collect();
+        if when.is_empty() {
+            continue;
+        }
+        let here = with(&always, &when);
+        if impossible(&here) {
+            diags.push(
+                Diagnostic::warning(when[0].span, "this rule can never apply")
+                    .help("its conditions contradict each other, an invariant or a declared range"),
+            );
+            continue;
+        }
+        for intend in &rule.intends {
+            let action = &agent.actions[intend.action];
+            let mut p = with(&here, &action.requires);
+            match &intend.args {
+                None => p.atoms.extend(atoms_of_params(action)?),
+                Some(args) => {
+                    for (i, v) in args.iter().enumerate() {
+                        p.atoms.push(Atom::eq(&Lin::var(Var::Param(i)), &Lin::constant(*v))?);
+                    }
+                }
+            }
+            // An action that can never run at all has its own warning.
+            if impossible(&p) && !impossible(&with(&always, &action.requires)) {
+                diags.push(
+                    Diagnostic::warning(when[0].span, format!("`{}` can never run when this is true", action.name))
+                        .help(format!("the `requires` of `{}` contradicts the conditions of this rule", action.name)),
+                );
+            }
+        }
+    }
+    Some(())
+}
+
+fn goals(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
+    let always = always(agent)?;
+    for c in agent.goals.iter().flat_map(|g| &g.prefer) {
+        if impossible(&with(&always, std::slice::from_ref(c))) {
+            diags.push(
+                Diagnostic::warning(c.span, format!("`{}` can never be reached", c.text))
+                    .help("it contradicts an invariant or a declared range"),
+            );
+        }
+    }
+    Some(())
+}
+
+/// Finds a condition that everything but the fallback needs, and that never
+/// becomes true again after it was false.
+fn one_way(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Option<()> {
+    let always = always(agent)?;
+    let others: Vec<_> = agent.actions.iter().enumerate().filter(|(i, _)| *i != agent.fallback).map(|(_, a)| a).collect();
+    let Some((first, rest)) = others.split_first() else { return Some(()) };
+    let mut seen = BTreeSet::new();
+    for c in &first.requires {
+        // Equations are left out: their opposite is two cases, and they are rare here.
+        let about: BTreeSet<usize> =
+            c.atom.expr.terms.keys().filter_map(|v| if let Var::Now(i) = v { Some(*i) } else { None }).collect();
+        if c.atom.rel == Rel::Eq || about.len() != c.atom.expr.terms.len() || !seen.insert(c.text.clone()) {
+            continue;
+        }
+        let mut lost = always.clone();
+        lost.atoms.extend(c.atom.negations()?);
+        let needed = rest.iter().all(|a| impossible(&with(&lost, &a.requires)));
+        if !needed || impossible(&lost) {
+            continue;
+        }
+        let after = |v| if let Var::Now(i) = v { Var::Next(i) } else { v };
+        // While it is lost only the fallback runs. Can that bring it back?
+        let fallback = &agent.actions[agent.fallback];
+        let mut back = lost.clone();
+        transition(agent, fallback, &mut back, |q| about.contains(&q))?;
+        back.atoms.push(c.atom.rename(after));
+        if !impossible(&back) {
+            continue;
+        }
+        // Can it get lost at all?
+        for action in &agent.actions {
+            let mut p = with(&always, &action.requires);
+            p.atoms.extend(atoms_of_params(action)?);
+            p.atoms.push(c.atom.clone());
+            transition(agent, action, &mut p, |q| about.contains(&q))?;
+            p.atoms.extend(c.atom.rename(after).negations()?);
+            if matches!(prover::solve(&p), Outcome::Possible(_)) {
+                diags.push(
+                    Diagnostic::warning(c.span, format!("`{}` can get stuck", agent.name))
+                        .note(format!("`{}` can make `{}` false, and then it stays false", action.name, c.text))
+                        .note(format!("every action needs it, so from then on only `{}` runs", fallback.name))
+                        .help("this is safe. If it is not what you want, let the fallback or another action bring it back"),
+                );
+                return Some(());
+            }
+        }
+    }
+    Some(())
+}

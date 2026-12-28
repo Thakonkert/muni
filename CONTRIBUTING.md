@@ -57,6 +57,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
+- If you change the kernel, the proofs or the runtime, also run `python3 planted/planted.py`. It takes a few minutes. If you add code that a promise depends on, plant a mistake in it.
 - Keep a pull request to one thing. Small ones are reviewed sooner.
 - A bug fix comes with a test that failed before.
 - New syntax, or anything that a proof relies on, starts with an [RFC](rfcs/README.md). An issue is enough to find out whether an idea is worth one.

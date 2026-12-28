@@ -1,7 +1,7 @@
 //! Finds certificates by Fourier-Motzkin elimination with lazy case splits.
 //! Not trusted: see `kernel`.
 
-use super::kernel::{Certificate, Problem};
+use super::kernel::{Certificate, Problem, Split};
 use crate::linear::{Atom, Lin, Rel, Var};
 use crate::rational::Rat;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,24 +16,94 @@ pub enum Outcome {
 }
 
 const MAX_ROWS: usize = 4000;
-const MAX_STEPS: usize = 4000;
+/// How many comparisons one search may add up. It counts work and not seconds, so
+/// that a program is accepted on every computer or on none.
+const MAX_WORK: usize = 300_000;
 
+/// Facts that share no variable, not even through others, cannot contradict each
+/// other. So each connected group is a problem of its own, and the time adds up
+/// over them instead of multiplying.
 pub fn solve(problem: &Problem) -> Outcome {
-    let mut steps = 0;
-    search(&mut problem.atoms.clone(), problem, &mut BTreeSet::new(), &mut steps)
+    let mut model = BTreeMap::new();
+    let mut gave_up = false;
+    for group in groups(problem) {
+        let part = Problem {
+            atoms: group.atoms.iter().map(|i| problem.atoms[*i].clone()).collect(),
+            splits: group.splits.iter().map(|i| problem.splits[*i].clone()).collect(),
+        };
+        let mut work = 0;
+        match search(&mut part.atoms.clone(), &part, &mut BTreeSet::new(), &mut work) {
+            Outcome::Refuted(c) => return Outcome::Refuted(group.in_whole(c, problem.atoms.len())),
+            Outcome::Possible(m) => model.extend(m),
+            Outcome::GaveUp => gave_up = true,
+        }
+    }
+    if gave_up { Outcome::GaveUp } else { Outcome::Possible(model) }
+}
+
+/// Indices into a problem.
+#[derive(Default)]
+struct Group {
+    atoms: Vec<usize>,
+    splits: Vec<usize>,
+}
+
+impl Group {
+    /// Rewrites a certificate about this group alone into one about the whole
+    /// problem, which has `total` atoms before those of any case.
+    fn in_whole(&self, cert: Certificate, total: usize) -> Certificate {
+        match cert {
+            Certificate::Combine(parts) => Certificate::Combine(
+                parts
+                    .into_iter()
+                    .map(|(i, k)| (self.atoms.get(i).copied().unwrap_or_else(|| i - self.atoms.len() + total), k))
+                    .collect(),
+            ),
+            Certificate::Split { split, cases } => Certificate::Split {
+                split: self.splits[split],
+                cases: cases.into_iter().map(|c| self.in_whole(c, total)).collect(),
+            },
+        }
+    }
+}
+
+fn groups(problem: &Problem) -> Vec<Group> {
+    // Each variable points toward the one that stands for its group.
+    let mut toward: BTreeMap<Var, Var> = BTreeMap::new();
+    fn root(toward: &BTreeMap<Var, Var>, mut v: Var) -> Var {
+        while let Some(next) = toward.get(&v) {
+            v = *next;
+        }
+        v
+    }
+    let of_atom = |a: &Atom| a.expr.terms.keys().copied().collect::<Vec<Var>>();
+    let of_split = |s: &Split| s.cases.iter().flatten().flat_map(of_atom).collect::<Vec<Var>>();
+    for vars in problem.atoms.iter().map(of_atom).chain(problem.splits.iter().map(of_split)) {
+        for pair in vars.windows(2) {
+            let (a, b) = (root(&toward, pair[0]), root(&toward, pair[1]));
+            if a != b {
+                toward.insert(a, b);
+            }
+        }
+    }
+    // Facts without variables form a group together.
+    let mut out: BTreeMap<Option<Var>, Group> = BTreeMap::new();
+    for (i, a) in problem.atoms.iter().enumerate() {
+        out.entry(of_atom(a).first().map(|v| root(&toward, *v))).or_default().atoms.push(i);
+    }
+    for (i, s) in problem.splits.iter().enumerate() {
+        out.entry(of_split(s).first().map(|v| root(&toward, *v))).or_default().splits.push(i);
+    }
+    out.into_values().collect()
 }
 
 fn search(
     atoms: &mut Vec<Atom>,
     problem: &Problem,
     used: &mut BTreeSet<usize>,
-    steps: &mut usize,
+    work: &mut usize,
 ) -> Outcome {
-    *steps += 1;
-    if *steps > MAX_STEPS {
-        return Outcome::GaveUp;
-    }
-    let model = match eliminate(atoms) {
+    let model = match eliminate(atoms, work) {
         Some(Ok(model)) => model,
         Some(Err(parts)) => return Outcome::Refuted(Certificate::Combine(parts)),
         None => return Outcome::GaveUp,
@@ -53,9 +123,14 @@ fn search(
     for case in &split.cases {
         let before = atoms.len();
         atoms.extend(case.iter().cloned());
-        let r = search(atoms, problem, used, steps);
+        let r = search(atoms, problem, used, work);
         atoms.truncate(before);
         match r {
+            // The contradiction does not need this case, so the others have it too.
+            Outcome::Refuted(c) if !mentions(&c, before, case.len()) => {
+                result = Some(Outcome::Refuted(without(c, before, case.len())));
+                break;
+            }
             Outcome::Refuted(c) => certs.push(c),
             other => {
                 result = Some(other);
@@ -65,6 +140,26 @@ fn search(
     }
     used.remove(&index);
     result.unwrap_or(Outcome::Refuted(Certificate::Split { split: index, cases: certs }))
+}
+
+/// Whether a certificate uses any of the `count` atoms from `first` on.
+fn mentions(cert: &Certificate, first: usize, count: usize) -> bool {
+    match cert {
+        Certificate::Combine(parts) => parts.iter().any(|(i, _)| (first..first + count).contains(i)),
+        Certificate::Split { cases, .. } => cases.iter().any(|c| mentions(c, first, count)),
+    }
+}
+
+/// The same certificate for a problem without those atoms, which it does not mention.
+fn without(cert: Certificate, first: usize, count: usize) -> Certificate {
+    match cert {
+        Certificate::Combine(parts) => {
+            Certificate::Combine(parts.into_iter().map(|(i, k)| (if i < first { i } else { i - count }, k)).collect())
+        }
+        Certificate::Split { split, cases } => {
+            Certificate::Split { split, cases: cases.into_iter().map(|c| without(c, first, count)).collect() }
+        }
+    }
 }
 
 /// A comparison derived by adding up multiples of the original ones.
@@ -102,7 +197,7 @@ type Solved = Result<BTreeMap<Var, Rat>, Vec<(usize, Rat)>>;
 
 /// Returns a solution, or the multipliers of a contradiction, or `None` on
 /// overflow or when the problem grows too large.
-fn eliminate(atoms: &[Atom]) -> Option<Solved> {
+fn eliminate(atoms: &[Atom], work: &mut usize) -> Option<Solved> {
     let mut rows: Vec<Row> = atoms
         .iter()
         .enumerate()
@@ -110,6 +205,10 @@ fn eliminate(atoms: &[Atom]) -> Option<Solved> {
         .collect();
     let mut eliminated: Vec<(Var, Vec<Row>)> = vec![];
     loop {
+        *work += rows.len();
+        if *work > MAX_WORK {
+            return None;
+        }
         let mut kept = vec![];
         for row in rows {
             if !row.expr.is_constant() {
@@ -126,7 +225,7 @@ fn eliminate(atoms: &[Atom]) -> Option<Solved> {
             };
             if contradiction {
                 let mut parts = vec![];
-                for (i, k) in row.parts {
+                for (i, k) in row.parts.into_iter().filter(|(_, k)| !k.is_zero()) {
                     parts.push((i, k.mul(sign)?));
                 }
                 return Some(Err(parts));

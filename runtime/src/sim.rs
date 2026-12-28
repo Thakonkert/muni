@@ -1,4 +1,4 @@
-use crate::executor::{clamp, within};
+use crate::executor::{clamp, neighbours, within};
 use muni_compiler::linear::Var;
 use muni_compiler::model::{Agent, Kind};
 use muni_compiler::proof::starting_point;
@@ -71,13 +71,7 @@ impl SimWorld {
 /// would need more digits every tick. Picks a value with nine decimals next to `v`
 /// that is still between `lo` and `hi`, or `v` itself if there is none.
 fn measured(v: Rat, lo: Rat, hi: Rat) -> Rat {
-    const DIGITS: i128 = 1_000_000_000;
-    let floor = v.numer().div_euclid(v.denom()).checked_mul(DIGITS).and_then(|whole| {
-        let rest = v.numer().rem_euclid(v.denom()).checked_mul(DIGITS)? / v.denom();
-        whole.checked_add(rest)
-    });
-    let Some(floor) = floor else { return v };
-    [floor, floor + 1].into_iter().filter_map(|n| Rat::new(n, DIGITS)).find(|r| within(*r, (lo, hi))).unwrap_or(v)
+    neighbours(v).into_iter().flatten().find(|r| within(*r, (lo, hi))).unwrap_or(v)
 }
 
 impl World for SimWorld {
