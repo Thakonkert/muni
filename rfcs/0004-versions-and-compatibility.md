@@ -18,6 +18,7 @@ Some changes are always allowed, because they are needed to be safe:
 
 - A program that was accepted by mistake may be rejected. The [change log](../CHANGELOG.md) says so.
 - The prover may accept more programs.
+- An agent may go on where it used to stop with an error, as in [RFC 0008](0008-short-numbers.md).
 
 For a part of the standard library, its parameters, the names it adds to the agent and its invariants are the promise. Weakening an invariant or a default that affects safety counts as a change of meaning.
 

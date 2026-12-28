@@ -2,7 +2,9 @@
 
 The rules for what may change are in [RFC 0004](rfcs/0004-versions-and-compatibility.md).
 
-## Not released yet
+## 0.3.1
+
+Every program that was accepted before still is, and does the same.
 
 Proofs:
 
