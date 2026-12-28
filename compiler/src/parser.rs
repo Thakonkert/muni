@@ -186,11 +186,14 @@ impl Parser {
         Ok(Some(Drift { up, down, span: start.to(self.prev_span()) }))
     }
     fn at_direction(&self) -> bool {
+        let after = |n: usize| self.toks.get(self.pos + n).map(|t| &t.0);
         (self.at_word("up") || self.at_word("down"))
-            && match self.toks.get(self.pos + 1).map(|t| &t.0) {
+            && match after(1) {
                 Some(Tok::Number(..)) => true,
                 Some(Tok::Sym(s)) => *s == "(",
-                Some(Tok::Ident(w)) => !RESERVED.contains(&w.as_str()),
+                // The next line can begin with a word that is not reserved.
+                Some(Tok::Ident(w)) if w == "tick" => !matches!(after(2), Some(Tok::Sym(":"))),
+                Some(Tok::Ident(w)) => w != "link" && !RESERVED.contains(&w.as_str()),
                 _ => false,
             }
     }
