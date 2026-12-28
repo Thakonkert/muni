@@ -100,6 +100,39 @@ fn a_sensor_at_the_end_of_its_range_is_handled() {
     rejects("assert gap >= 1m", "assert gap >= 1m assert gap < 5m", "cannot prove");
 }
 
+#[test]
+fn drift_can_have_a_direction() {
+    let with = |drift: &str| BASE.replace("drift 0.1m\n", &format!("drift {drift}\n"));
+    // Only the fall matters here, and 0.1m is exactly what there is room for.
+    for good in ["down 0.1m", "down 0.1m up 3m", "up 3m down 0.1m", "down (0.05m + 0.05m)", "down NEAR"] {
+        let src = format!("const NEAR = 0.1m\n{}", with(good));
+        assert!(check(&src).is_proved(), "{good}: {}", messages(&src));
+    }
+    rejects("drift 0.1m", "drift down 0.101m", "cannot prove that `gap >= 1m` holds after `near`");
+    rejects("drift 0.1m", "drift up 0.1m", "nothing limits how far `gap` can fall in one tick. If something does, add `down ...`");
+    let far = BASE.replace("gap >= 1m }", "gap >= 1m assert gap <= 4m }").replace("drift 0.1m", "drift down 0.1m");
+    assert!(messages(&far).contains("nothing limits how far `gap` can rise in one tick. If something does, add `up ...`"), "{}", messages(&far));
+    // An effect in the direction without a limit counts, but proves nothing about that side.
+    rejects("drift 0.1m", "drift up 0m", "holds after `back`");
+
+    rejects("drift 0.1m", "drift down 0.1m down 0.2m", "`down` is said twice");
+    rejects("drift 0.1m", "drift -0.1m", "name the direction instead, as in `drift down 5cm`");
+    rejects("drift 0.1m", "drift down -0.1m", "unknown name `down`");
+    rejects("drift 0.1m", "drift down 0.1kg", "mass");
+    rejects("drift 0.1m", "drift down", "unknown name `down`");
+}
+
+/// `up` and `down` were free before they had a meaning, and programs may use them.
+#[test]
+fn directions_are_still_names() {
+    for drift in ["up", "up + 0.01m", "up up down up", "down up", "up * 1", "(up)"] {
+        let src = format!("const up = 0.05m\n{}", BASE.replace("drift 0.1m", &format!("drift {drift}")));
+        assert!(check(&src).is_proved(), "{drift}: {}", messages(&src));
+    }
+    let src = BASE.replace("reflex back", "reflex up").replace("fallback back", "fallback up").replace("near(", "down(").replace("gently.near()", "gently.down()");
+    assert!(check(&src).is_proved(), "{}", messages(&src));
+}
+
 /// An agent with nothing but these lines and a fallback that does nothing.
 fn tiny(lines: &str) -> String {
     format!("agent T {{ state: observed.seeing intent: aligned.careful\nreflex stop {{}} fallback stop\n{lines}\n}}")

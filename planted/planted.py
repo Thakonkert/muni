@@ -4,6 +4,7 @@ until it is known to fail when it should.
 
     python3 planted/planted.py            every mistake
     python3 planted/planted.py kernel     those with this word in their name
+    python3 planted/planted.py 2/4        the second of four equal shares
 
 It works on copies in a temporary folder and never changes the repository. If the
 code has changed so that a mistake no longer fits, it says so and fails: update the
@@ -11,6 +12,7 @@ mistake here.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,9 +35,13 @@ MISTAKES = [
     ("kernel: the first case is skipped", KERNEL, "split.cases.iter().zip(cases)", "split.cases.iter().zip(cases).skip(1)"),
     ("kernel: the number of cases is not checked", KERNEL, "split.cases.len() != cases.len()", "false"),
     ("kernel: cases stay in the list", KERNEL, "atoms.truncate(before);", "let _ = before;"),
-    ("proof: drift is ignored", PROOF, "moved.add(&v)?\n", "moved.clone()\n"),
-    ("proof: drift only goes up", PROOF, "&Lin::constant(d.neg()))?", "&Lin::constant(Rat::ZERO))?"),
-    ("proof: drift only goes down", PROOF, "Atom::ge(&Lin::constant(d), &v)?", "Atom::ge(&Lin::constant(Rat::ZERO), &v)?"),
+    ("proof: drift is ignored", PROOF, "moved.add(&drifting(i, d, p)?)?;\n", "{ let _ = drifting(i, d, p)?; moved };\n"),
+    ("proof: drift only goes up", PROOF, "&Lin::constant(down.neg()))?", "&Lin::constant(down.sub(down)?))?"),
+    ("proof: drift only goes down", PROOF, "Atom::ge(&Lin::constant(up), &v)?", "Atom::ge(&Lin::constant(up.sub(up)?), &v)?"),
+    ("proof: without a limit it never falls", PROOF, "if let Some(down) = d.down {", "if let Some(down) = d.down.or(Some(Rat::ZERO)) {"),
+    ("proof: without a limit it never rises", PROOF, "if let Some(up) = d.up {", "if let Some(up) = d.up.or(Some(Rat::ZERO)) {"),
+    ("proof: one direction that stands still is enough", PROOF, "d.up.is_some_and(|d| d.is_zero()) && d.down.is_some_and(|d| d.is_zero())", "d.up.is_some_and(|d| d.is_zero()) || d.down.is_some_and(|d| d.is_zero())"),
+    ("proof: the directions are mixed up", MODEL, "Ok(Drift { up: size(&d.up)?, down: size(&d.down)? })", "Ok(Drift { up: size(&d.down)?, down: size(&d.up)? })"),
     ("proof: no sensor reaches its lower end", PROOF, "                vec![Atom::eq(&next, &lo)?, Atom::ge(&lo, &raw)?],\n", ""),
     ("proof: no sensor reaches its upper end", PROOF, "                vec![Atom::eq(&next, &hi)?, Atom::ge(&raw, &hi)?],\n", ""),
     ("proof: a sensor without drift stands still", PROOF, "            p.atoms.push(Atom::ge(&next, &lo)?);\n            p.atoms.push(Atom::ge(&hi, &next)?);\n", "            p.atoms.push(Atom::eq(&next, &moved)?);\n"),
@@ -52,9 +58,12 @@ MISTAKES = [
     ("fallback: a missing reading counts as the last one", RUN, "known(c) && holds(c, values, &[])", "{ let _ = known(c); holds(c, values, &[]) }"),
     ("fallback: a reading that cannot be counts as known", RUN, "reading.is_none_or(|v| q.range.is_some_and(|r| !within(v, r)))", "reading.is_none()"),
     ("team: only the first of those who act counts", TEAM, "movers.into_iter().collect() }", "movers.into_iter().take(1).collect() }"),
-    ("team: what happens without the members is ignored", TEAM, "change = change.add(&v)?;", "let _ = &v;"),
-    ("team: falls are not checked", TEAM, "(Atom::ge(&change.add(&limit)?, &Lin::default())?,", "(Atom::ge(&limit, &change)?,"),
+    ("team: what happens without the members is ignored", TEAM, "change = change.add(&drifting(link.joint, own, &mut p)?)?;", "let _ = own;"),
+    ("team: falls are not checked", TEAM, "if let Some(down) = allowed.down {", "if let Some(down) = allowed.down.filter(|_| false) {"),
+    ("team: rises are not checked", TEAM, "if let Some(up) = allowed.up {", "if let Some(up) = allowed.up.filter(|_| false) {"),
     ("run: `requires` is ignored", RUN, "Some(args) if action.requires.iter().all(|r| holds(r, values, &args))", "Some(args)"),
+    ("run: a fall that is too fast is not reported", RUN, "d.down.map_or(Some(range.0), |d| clamp(moved.sub(d)?, range))?", "{ let _ = d.down; range.0 }"),
+    ("run: a rise that is too fast is not reported", RUN, "d.up.map_or(Some(range.1), |d| clamp(moved.add(d)?, range))?", "{ let _ = d.up; range.1 }"),
     ("run: a broken assumption changes nothing", RUN, "record.breaches.is_empty() && record.invariants_hold", "record.invariants_hold"),
     ("run: a false invariant changes nothing", RUN, "record.breaches.is_empty() && record.invariants_hold", "record.breaches.is_empty()"),
     ("run: a risk state holds nothing back", RUN, "(record.risk.is_some() && !action.is_reflex())", "false"),
@@ -91,7 +100,11 @@ def notices(folder, name, path, text, mistake):
 
 def main():
     word = sys.argv[1] if len(sys.argv) > 1 else ""
-    chosen = [m for m in MISTAKES if word in m[0]]
+    share = re.fullmatch(r"([1-9])/([1-9])", word)
+    if share and int(share[1]) <= int(share[2]):
+        chosen = MISTAKES[int(share[1]) - 1 :: int(share[2])]
+    else:
+        chosen = [m for m in MISTAKES if word in m[0]]
     if not chosen:
         sys.exit(f"no mistake has `{word}` in its name")
     workers = min(4, os.cpu_count() or 1, len(chosen))

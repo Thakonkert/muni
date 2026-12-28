@@ -141,7 +141,7 @@ pub enum Item {
     Intent(Name),
     Tick(Expr),
     Confidence(Expr),
-    Sense { name: Name, ty: Name, range: Range, drift: Option<Expr> },
+    Sense { name: Name, ty: Name, range: Range, drift: Option<Drift> },
     Var { name: Name, ty: Name, range: Option<Range>, init: Expr },
     Start(Vec<Compare>),
     /// Also required by every action that does not change what it is about.
@@ -200,11 +200,19 @@ pub struct Team {
     pub invariants: Vec<(Name, Vec<Assert>)>,
 }
 
+/// `drift 5cm` or `drift up 5cm down 1cm`. A direction that is not named has no limit.
+#[derive(Clone, Debug)]
+pub struct Drift {
+    pub up: Option<Expr>,
+    pub down: Option<Expr>,
+    pub span: Span,
+}
+
 /// `link left.gap = right.gap drift 0.1m`
 #[derive(Clone, Debug)]
 pub struct Link {
     pub ends: Vec<Name>,
-    pub drift: Option<Expr>,
+    pub drift: Option<Drift>,
     pub span: Span,
 }
 

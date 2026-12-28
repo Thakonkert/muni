@@ -80,10 +80,17 @@ pub struct Quantity {
     pub span: Span,
 }
 
+/// How far a quantity can move by itself in one tick. `None` means any distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drift {
+    pub up: Option<Rat>,
+    pub down: Option<Rat>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Kind {
     /// Read from the world. Without `drift` it can jump anywhere in its range.
-    Sense { drift: Option<Rat> },
+    Sense { drift: Option<Drift> },
     /// Owned by the agent.
     Var { init: Rat },
 }
@@ -340,6 +347,17 @@ impl Cx<'_> {
             Err(Diagnostic::error(e.span(), "this must be a constant"))
         }
     }
+    pub(crate) fn drift(&self, d: &ast::Drift, dim: Dim) -> R<Drift> {
+        let size = |e: &Option<ast::Expr>| match e {
+            None => Ok(None),
+            Some(e) => match self.constant_of(e, dim)? {
+                v if v.is_neg() => Err(Diagnostic::error(e.span(), "`drift` is a size, so it cannot be negative")
+                    .help("name the direction instead, as in `drift down 5cm`")),
+                v => Ok(Some(v)),
+            },
+        };
+        Ok(Drift { up: size(&d.up)?, down: size(&d.down)? })
+    }
     pub fn constant_of(&self, e: &ast::Expr, dim: Dim) -> R<Rat> {
         let (v, d) = self.constant(e)?;
         expect_dim(d, dim, e.span())?;
@@ -421,16 +439,7 @@ impl Cx<'_> {
                 Item::Sense { name, ty, range, drift } => {
                     let dim = self.ty(ty)?;
                     let range = Some(self.range(range, dim)?);
-                    let drift = match drift {
-                        None => None,
-                        Some(e) => {
-                            let d = self.constant_of(e, dim)?;
-                            if d.is_neg() {
-                                return Err(Diagnostic::error(e.span(), "drift is a size, so it cannot be negative"));
-                            }
-                            Some(d)
-                        }
-                    };
+                    let drift = drift.as_ref().map(|d| self.drift(d, dim)).transpose()?;
                     self.add_quantity(name, dim, Kind::Sense { drift }, range)?;
                 }
                 Item::Var { name, ty, range, init } => {

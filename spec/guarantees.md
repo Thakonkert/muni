@@ -5,7 +5,7 @@
 Suppose `muni check` accepts a program, and suppose that while it runs:
 
 - each `sense` reading is within its declared range,
-- between ticks each reading changes by the action's stated effect plus at most its `drift`, and a sensor at the end of its range stays there,
+- between ticks each reading changes by the action's stated effect plus at most its `drift`, in the directions that it limits, and a sensor at the end of its range stays there,
 - exactly one action or reflex runs per tick.
 
 Then every `invariant` and every range of a `var` is true at every tick, for every possible behavior of the intuition layer.

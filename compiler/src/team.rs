@@ -7,7 +7,7 @@
 use crate::ast;
 use crate::diag::{closest, Diagnostic, Span};
 use crate::linear::{Lin, Var};
-use crate::model::{duplicate, expect_dim, overflow, Action, Agent, Assert, Condition, Cx, Effect, Fallback, Kind, Param, Quantity, R};
+use crate::model::{duplicate, expect_dim, overflow, Action, Agent, Assert, Condition, Cx, Drift, Effect, Fallback, Kind, Param, Quantity, R};
 use crate::rational::Rat;
 use crate::units::{self, Dim, RATIO};
 use std::collections::BTreeMap;
@@ -109,7 +109,7 @@ fn find_end(name: &ast::Name, members: &[Member], agents: &[Agent]) -> R<(usize,
 }
 
 /// What the ends of one `link` have in common.
-fn join(l: &ast::Link, ends: &[(usize, usize)], members: &[Member], agents: &[Agent], drift: Option<Rat>) -> R<Quantity> {
+fn join(l: &ast::Link, ends: &[(usize, usize)], members: &[Member], agents: &[Agent], drift: Option<Drift>) -> R<Quantity> {
     let of = |(m, q): (usize, usize)| &agents[members[m].agent].quantities[q];
     let error = |i: usize, text: String| Diagnostic::error(l.ends[i].span, text);
     for (i, e) in ends.iter().enumerate() {
@@ -197,12 +197,7 @@ pub(crate) fn resolve(src: &str, t: &ast::Team, agents: &[Agent], consts: &BTree
                 .help("one `link` can join more than two, as in `link a.x = b.x = c.x`"));
         }
         let dim = agents[members[ends[0].0].agent].quantities[ends[0].1].dim;
-        let drift = l.drift.as_ref().map(|d| cx.constant_of(d, dim)).transpose()?;
-        if let (Some(d), Some(e)) = (drift, &l.drift) {
-            if d.is_neg() {
-                return Err(Diagnostic::error(e.span(), "`drift` cannot be negative"));
-            }
-        }
+        let drift = l.drift.as_ref().map(|d| cx.drift(d, dim)).transpose()?;
         let joined = join(l, &ends, &members, agents, drift)?;
         for e in &l.ends {
             cx.aliases.insert(e.text.clone(), joined.name.clone());

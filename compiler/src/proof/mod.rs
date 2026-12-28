@@ -14,7 +14,7 @@ pub use team::prove_team;
 
 use crate::diag::{Diagnostic, Severity, Span};
 use crate::linear::{Atom, Lin, Var};
-use crate::model::{Action, Agent, Assert, Condition, Kind, Turn};
+use crate::model::{Action, Agent, Assert, Condition, Drift, Kind, Turn};
 use crate::rational::Rat;
 use kernel::{Certificate, Problem, Split};
 use prover::Outcome;
@@ -262,14 +262,7 @@ fn transition(agent: &Agent, action: &Action, p: &mut Problem, about: impl Fn(us
             p.atoms.push(Atom::ge(&hi, &next)?);
             continue;
         };
-        let raw = if d.is_zero() {
-            moved
-        } else {
-            let v = Lin::var(Var::Drift(i));
-            p.atoms.push(Atom::ge(&v, &Lin::constant(d.neg()))?);
-            p.atoms.push(Atom::ge(&Lin::constant(d), &v)?);
-            moved.add(&v)?
-        };
+        let raw = moved.add(&drifting(i, d, p)?)?;
         p.splits.push(Split {
             cases: vec![
                 vec![Atom::eq(&next, &raw)?, Atom::ge(&raw, &lo)?, Atom::ge(&hi, &raw)?],
@@ -279,6 +272,21 @@ fn transition(agent: &Agent, action: &Action, p: &mut Problem, about: impl Fn(us
         });
     }
     Some(())
+}
+
+/// How far a quantity moves by itself. Nothing is known about a direction without a limit.
+fn drifting(i: usize, d: Drift, p: &mut Problem) -> Option<Lin> {
+    if d.up.is_some_and(|d| d.is_zero()) && d.down.is_some_and(|d| d.is_zero()) {
+        return Some(Lin::default());
+    }
+    let v = Lin::var(Var::Drift(i));
+    if let Some(down) = d.down {
+        p.atoms.push(Atom::ge(&v, &Lin::constant(down.neg()))?);
+    }
+    if let Some(up) = d.up {
+        p.atoms.push(Atom::ge(&Lin::constant(up), &v)?);
+    }
+    Some(v)
 }
 
 /// Adds the opposite of `claim when conditions`.
@@ -321,7 +329,8 @@ fn goal(
             Err(why) => diags.push(rejected_by_kernel(claim.span, &why)),
         },
         Outcome::Possible(model) => {
-            let help = claim.help.unwrap_or_else(|| match claim.action {
+            let relevant = relevant(&p);
+            let help = no_limit(agent, &relevant, &model).or(claim.help).unwrap_or_else(|| match claim.action {
                 None => "add what must be true at the beginning, as in `start when ...`".to_string(),
                 Some(a) if a.requires.is_empty() && !a.is_reflex() => {
                     format!("add `requires ...` to `{}` so that it only runs when this is safe", a.name)
@@ -330,13 +339,28 @@ fn goal(
             });
             diags.push(
                 Diagnostic::error(claim.span, format!("cannot prove that `{}` holds {place}", claim.text))
-                    .note(format!("counterexample: {}", describe(agent, claim.action, &relevant(&p), &model)))
+                    .note(format!("counterexample: {}", describe(agent, claim.action, &relevant, &model)))
                     .help(help),
             );
         }
         Outcome::GaveUp => diags.push(too_large(claim.span)),
     }
     Some(())
+}
+
+/// What to say if something went wrong in a direction that its `drift` leaves out.
+fn no_limit(agent: &Agent, relevant: &BTreeSet<Var>, model: &BTreeMap<Var, Rat>) -> Option<String> {
+    model.iter().filter(|(v, _)| relevant.contains(v)).find_map(|(v, value)| {
+        let Var::Drift(i) = *v else { return None };
+        let q = &agent.quantities[i];
+        let Kind::Sense { drift: Some(d) } = q.kind else { return None };
+        let (verb, word) = match value.is_neg() {
+            true if d.down.is_none() => ("fall", "down"),
+            false if d.up.is_none() && !value.is_zero() => ("rise", "up"),
+            _ => return None,
+        };
+        Some(format!("nothing limits how far `{}` can {verb} in one tick. If something does, add `{word} ...` to its `drift`", q.name))
+    })
 }
 
 /// Lists the values of a counterexample that matter.

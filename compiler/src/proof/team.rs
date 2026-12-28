@@ -4,7 +4,7 @@
 //! senses by no more than its `drift`. Here that assumption is proved for every
 //! linked quantity, and the invariants of the team for every combination of actions.
 
-use super::{advice, assume, atoms_of_params, goal, mentioned, ranges, start_problem, too_large, transition, Claim, Problem, Proof};
+use super::{advice, assume, atoms_of_params, drifting, goal, mentioned, ranges, start_problem, too_large, transition, Claim, Problem, Proof};
 use crate::diag::{Diagnostic, Severity};
 use crate::linear::{Atom, Lin, Var};
 use crate::model::{Action, Agent, Assert, Kind};
@@ -126,17 +126,18 @@ fn assumptions(
                     Some(e) => e.value.clone(),
                 };
                 if let Kind::Sense { drift: Some(own) } = shared.kind {
-                    let v = Lin::var(Var::Drift(link.joint));
-                    p.atoms.push(Atom::ge(&v, &Lin::constant(own.neg()))?);
-                    p.atoms.push(Atom::ge(&Lin::constant(own), &v)?);
-                    change = change.add(&v)?;
+                    change = change.add(&drifting(link.joint, own, &mut p)?)?;
                 }
-                let limit = Lin::constant(allowed);
-                let show = shared.dim.show(allowed);
-                for (atom, text) in [
-                    (Atom::ge(&limit, &change)?, format!("{} rises by at most {show}", shared.name)),
-                    (Atom::ge(&change.add(&limit)?, &Lin::default())?, format!("{} falls by at most {show}", shared.name)),
-                ] {
+                let mut claims = vec![];
+                if let Some(up) = allowed.up {
+                    let text = format!("{} rises by at most {}", shared.name, shared.dim.show(up));
+                    claims.push((Atom::ge(&Lin::constant(up), &change)?, text));
+                }
+                if let Some(down) = allowed.down {
+                    let text = format!("{} falls by at most {}", shared.name, shared.dim.show(down));
+                    claims.push((Atom::ge(&change.add(&Lin::constant(down))?, &Lin::default())?, text));
+                }
+                for (atom, text) in claims {
                     let help = format!(
                         "`{}` relies on this: give `{}` a larger `drift` in `{}`, or let the others change it less",
                         member.name, seen.name, agent.name

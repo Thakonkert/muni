@@ -71,6 +71,7 @@ var torque.limit: torque in 0Nm..20Nm = 8Nm
 ```
 
 - `sense` is read from the world. `drift` is how far it can move on its own during one tick. Without `drift` it can jump anywhere in its range.
+- `drift` can name a direction, as in `drift down 1.5m/s * tick` or `drift up 5N down 20N`. **A direction that is not named has no limit.** Limit only what the proof needs: a person who steps back quickly is no reason for an alarm.
 - `var` belongs to the agent. If it has a range, staying inside is proved like an invariant.
 - A name can have dots, and can look like a call. `distance(self, human)` is one name, not a computation.
 
@@ -207,7 +208,7 @@ team Garage {
 
 - `agent left: Charger` gives a member its name in the team. Several members can be the same agent. All of them need the same `tick`.
 - `link` says that quantities of different members are the same thing. A `var` can be linked with what others `sense`: they see the value it had at the beginning of the tick. Its range must lie within theirs.
-- Members that all `sense` a thing can link it too, as in `link left.gap = right.gap drift 0.1m`. Their effects on it add up, and `drift` is how far it moves without any of them.
+- Members that all `sense` a thing can link it too, as in `link left.gap = right.gap drift 0.1m`. Their effects on it add up, and `drift` is how far it moves without any of them. It can name a direction here too.
 - One `link` can join more than two, as in `link a.gap = b.gap = c.gap drift 0m`.
 - A team can also have `start when` conditions.
 

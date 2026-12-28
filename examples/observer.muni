@@ -11,8 +11,9 @@ agent Observer {
   intent: aligned.careful
   tick: 100ms
 
-  // What the robot can sense, and how fast it can change on its own.
-  sense distance(self, human): length in 0m..5m drift 1.5m/s * tick
+  // What the robot can sense, and how fast it can change on its own. People can leave
+  // as fast as they like, so only coming closer has a limit.
+  sense distance(self, human): length in 0m..5m drift down 1.5m/s * tick
   sense human.stress: ratio in 0..1 drift 0.1
 
   // What the robot controls.

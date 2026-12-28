@@ -296,7 +296,9 @@ impl<'a> Executor<'a> {
                         None => range,
                         Some(d) => {
                             let moved = before[i].add(change)?;
-                            (clamp(moved.sub(d)?, range)?, clamp(moved.add(d)?, range)?)
+                            let lo = d.down.map_or(Some(range.0), |d| clamp(moved.sub(d)?, range))?;
+                            let hi = d.up.map_or(Some(range.1), |d| clamp(moved.add(d)?, range))?;
+                            (lo, hi)
                         }
                     });
                 }

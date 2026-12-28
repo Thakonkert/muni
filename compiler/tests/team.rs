@@ -64,6 +64,26 @@ fn what_a_member_assumes_about_the_others_is_proved() {
     assert!(e.contains("`left.draw falls by at most 2A` holds after `left.pause`"), "{e}");
 }
 
+/// A direction without a limit is not a promise that the others keep, and not one that
+/// a member can rely on.
+#[test]
+fn a_link_can_have_a_direction() {
+    let one_way = "link left.gap = right.gap drift down 0.1m";
+    let good = corridor("down 0.4m", "1.7m", one_way);
+    assert!(check(&good).is_proved(), "{}", errors(&good));
+    // The others keep the limit that is named, and nobody asks about the other one.
+    let good = corridor("down 0.4m", "1.7m", LINK);
+    assert!(check(&good).is_proved(), "{}", errors(&good));
+    let e = errors(&corridor("down 0.3m", "1.7m", one_way));
+    assert!(e.contains("cannot prove that `left.gap falls by at most 0.3m` holds after `right.near`"), "{e}");
+    assert!(e.contains("give `gap` a larger `drift` in `Cart`") && !e.contains("rises by at most"), "{e}");
+    let e = errors(&corridor("0.4m", "1.7m", one_way));
+    assert!(e.contains("cannot prove that `left.gap rises by at most 0.4m`"), "{e}");
+    assert!(e.contains("nothing limits how far `left.gap` can rise"), "{e}");
+    let e = errors(&corridor("0.4m", "1.7m", "link left.gap = right.gap drift up 0.1m"));
+    assert!(e.contains("cannot prove that `left.gap falls by at most 0.4m`"), "{e}");
+}
+
 #[test]
 fn mistakes_are_explained() {
     for (change, wanted) in [
