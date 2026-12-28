@@ -99,6 +99,131 @@ fn a_sensor_at_the_end_of_its_range_is_handled() {
     rejects("assert gap >= 1m", "assert gap >= 1m assert gap < 5m", "cannot prove");
 }
 
+/// An agent with nothing but these lines and a fallback that does nothing.
+fn tiny(lines: &str) -> String {
+    format!("agent T {{ state: observed.seeing intent: aligned.careful\nreflex stop {{}} fallback stop\n{lines}\n}}")
+}
+
+/// Each pair differs in one number or word. The first is safe and the second is not.
+#[test]
+fn what_can_go_wrong_in_one_tick_is_considered() {
+    let pairs = [
+        // The step leads past the end of the range, and the sensor stays at the end.
+        (
+            "sense x: length in 0m..5m drift 0m start when x >= 1m
+             action a requires x <= 1m { x -= 2m } invariant s { assert x >= 0m }",
+            "assert x >= 0m",
+            "assert x >= 0.5m",
+        ),
+        (
+            "sense x: length in 0m..5m drift 0m start when x <= 4m
+             action a requires x >= 4m { x += 2m } invariant s { assert x <= 5m }",
+            "assert x <= 5m",
+            "assert x <= 4.5m",
+        ),
+        // Without `drift` a sensor can be anywhere in the next tick.
+        (
+            "sense x: length in 0m..5m drift 0m start when x >= 1m invariant s { assert x >= 0.5m }",
+            " drift 0m",
+            "",
+        ),
+        // Both conditions have to be true before the invariant can be relied on.
+        (
+            "sense x: length in 0m..5m drift 0m sense y: ratio in 0..1 drift 0 sense z: ratio in 0..1 drift 0
+             start when x >= 1m and z <= 0.5 invariant s { assert x >= 2m when y > 0.5 and z > 0.5 }",
+            "z: ratio in 0..1 drift 0",
+            "z: ratio in 0..1",
+        ),
+        // The drift goes in both directions.
+        (
+            "sense x: length in 0m..5m drift 0.1m start when x >= 2m
+             reflex up { x += 0.1m } fallback up action a requires x >= 2.1m {} invariant s { assert x >= 2m }",
+            "x >= 2.1m",
+            "x >= 2.09m",
+        ),
+        (
+            "sense x: length in 0m..5m drift 0.1m start when x <= 2m
+             reflex down { x -= 0.1m } fallback down action a requires x <= 1.9m {} invariant s { assert x <= 2m }",
+            "x <= 1.9m",
+            "x <= 1.91m",
+        ),
+        // Every value of a parameter counts, and so do both ends of the range of a `var`.
+        (
+            "var v: force in 0N..10N = 5N action a(by: force in 0N..1N) requires v <= 9N { v += by }",
+            "0N..1N",
+            "0N..1.1N",
+        ),
+        (
+            "var v: force in 0N..10N = 5N action a(by: force in 0N..1N) requires v >= 1N { v -= by }",
+            "v >= 1N",
+            "v >= 0.9N",
+        ),
+    ];
+    for (safe, from, to) in pairs {
+        // These agents have their own fallback.
+        let source = |lines: &str| {
+            let t = tiny(lines);
+            if lines.contains("fallback") { t.replace("reflex stop {} fallback stop", "") } else { t }
+        };
+        assert!(safe.contains(from), "no `{from}` in {safe}");
+        assert!(check(&source(safe)).is_proved(), "{}", messages(&source(safe)));
+        let unsafe_one = source(&safe.replacen(from, to, 1));
+        assert!(messages(&unsafe_one).contains("cannot prove"), "accepted: {unsafe_one}");
+    }
+}
+
+#[test]
+fn many_sensors_are_no_problem() {
+    let list = |f: &dyn Fn(usize) -> String| (0..16).map(f).collect::<String>();
+    let source = tiny(&format!(
+        "{}{}invariant s {{ {} }}",
+        list(&|i| format!("sense s{i}: length in 0m..5m drift 0m start when s{i} >= 1m\n")),
+        list(&|i| format!("action a{i}(by: length in 0m..0.2m) requires s{i} >= 1m {{ s{i} -= by }}\n")),
+        list(&|i| format!("assert s{i} >= 0.8m ")),
+    ));
+    let report = check(&source);
+    assert!(report.is_proved(), "{}", messages(&source));
+    // 16 at the start, and 16 after each of the 17 things it can do.
+    assert_eq!(report.proofs.len(), 16 * 18);
+}
+
+#[track_caller]
+fn warns(lines: &str, expected: &str) {
+    let source = tiny(lines);
+    let text = messages(&source);
+    assert!(check(&source).is_proved(), "{text}");
+    assert!(text.contains("warning: ") && text.contains(expected), "expected `{expected}` in:\n{text}");
+}
+
+#[test]
+fn proofs_that_say_little_come_with_a_warning() {
+    let sense = "sense x: length in 0m..5m drift 0.1m\n";
+    // The range already says what the invariant says, so any action is accepted.
+    warns(
+        "sense x: length in 1m..5m drift 0.1m action rush { x -= 3m } invariant s { assert x >= 1m }",
+        "`x >= 1m` is assumed here and not proved",
+    );
+    warns(&format!("{sense} invariant s {{ assert x >= 1m when x >= 6m }}"), "its `when` can never be true");
+    warns(&format!("{sense} perceive p {{ when x >= 6m {{ intend stop }} }}"), "this rule can never apply");
+    warns(
+        &format!("{sense} action a requires x >= 2m {{}} perceive p {{ when x <= 1m {{ intend a }} }}"),
+        "`a` can never run when this is true",
+    );
+    warns(&format!("{sense} goal g {{ prefer x >= 6m }}"), "can never be reached");
+    let once = "var left: ratio in 0..1 = 1 action spend requires left >= 0.5 { left = 0 }";
+    warns(once, "`T` can get stuck");
+
+    // None of these is a mistake.
+    for fine in [
+        // This range is proved, because the agent decides about it.
+        "var v: force in 0N..5N = 0N action a(to: force in 0N..5N) { v = to } invariant s { assert v <= 5N }".to_string(),
+        once.replace("{ left = 0 }", "{ left = 0 } action wait {}"),
+        "sense x: length in 0m..5m drift 0.1m action a requires x >= 2m { x -= 0.1m }".to_string(),
+    ] {
+        assert!(check(&tiny(&fine)).diagnostics.is_empty(), "{}", messages(&tiny(&fine)));
+    }
+}
+
 #[test]
 fn intent_types_are_enforced() {
     rejects("intent: aligned.careful", "intent: risk.overreach", "must start with `aligned.`");

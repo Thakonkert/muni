@@ -15,7 +15,12 @@ impl Rng {
     }
     fn atom(&mut self, vars: usize) -> Atom {
         let mut e = Lin::constant(Rat::int(self.range(-6, 6)));
+        // Half of them are about few variables, so that some problems fall apart into groups.
+        let sparse = self.range(0, 1) == 0;
         for v in 0..vars {
+            if sparse && self.range(0, 2) > 0 {
+                continue;
+            }
             e = e.add_scaled(Rat::int(self.range(-3, 3)), &Lin::var(Var::Now(v))).unwrap();
         }
         Atom::new(e, [Rel::Ge, Rel::Ge, Rel::Gt, Rel::Eq][self.range(0, 3) as usize])
@@ -63,6 +68,47 @@ fn random_problems_agree_with_brute_force() {
     assert!(refuted > 500 && possible > 500, "unbalanced: {refuted} {possible}");
 }
 
+/// The kernel must never accept a certificate for something that is possible,
+/// whatever the certificate says.
+#[test]
+fn no_certificate_refutes_what_is_possible() {
+    let mut rng = Rng(77);
+    let mut tried = 0;
+    while tried < 400 {
+        let p = Problem {
+            atoms: (0..rng.range(1, 4)).map(|_| rng.atom(2)).collect(),
+            splits: (0..2).map(|_| Split { cases: (0..2).map(|_| vec![rng.atom(2)]).collect() }).collect(),
+        };
+        let Outcome::Possible(_) = solve(&p) else { continue };
+        tried += 1;
+        for _ in 0..200 {
+            let cert = certificate(&mut rng, p.atoms.len(), 2);
+            assert!(check(&p, &cert).is_err(), "{p:?} {cert:?}");
+        }
+        // The most tempting one: every case that can be refuted alone really is.
+        for (split, s) in p.splits.iter().enumerate() {
+            let alone = |case: &Vec<Atom>| {
+                let atoms = p.atoms.iter().chain(case).cloned().collect();
+                match solve(&Problem { atoms, splits: vec![] }) {
+                    Outcome::Refuted(c) => c,
+                    _ => Certificate::Combine(vec![]),
+                }
+            };
+            let cert = Certificate::Split { split, cases: s.cases.iter().map(alone).collect() };
+            assert!(check(&p, &cert).is_err(), "{p:?} {cert:?}");
+        }
+    }
+}
+
+fn certificate(rng: &mut Rng, atoms: usize, depth: usize) -> Certificate {
+    if depth > 0 && rng.range(0, 2) == 0 {
+        let cases = (0..2).map(|_| certificate(rng, atoms + 1, depth - 1)).collect();
+        return Certificate::Split { split: rng.range(0, 1) as usize, cases };
+    }
+    let parts = (0..rng.range(1, 3)).map(|_| (rng.range(0, atoms as i64 - 1) as usize, Rat::int(rng.range(-1, 3))));
+    Certificate::Combine(parts.collect())
+}
+
 #[test]
 fn the_kernel_rejects_bad_certificates() {
     // x >= 1 and -x >= 0 contradict each other.
@@ -85,6 +131,9 @@ fn the_kernel_rejects_bad_certificates() {
     let short = Certificate::Split { split: 0, cases: vec![combine(1, 1)] };
     assert_eq!(check(&p, &short), Err(Rejected::WrongNumberOfCases));
     let bad = Certificate::Split { split: 0, cases: vec![combine(1, 1), Certificate::Combine(vec![])] };
+    assert_eq!(check(&p, &bad), Err(Rejected::NotContradictory));
+    let p = Problem { atoms: vec![], splits: vec![Split { cases: p.splits[0].cases.iter().rev().cloned().collect() }] };
+    let bad = Certificate::Split { split: 0, cases: vec![Certificate::Combine(vec![]), combine(1, 1)] };
     assert_eq!(check(&p, &bad), Err(Rejected::NotContradictory));
 }
 

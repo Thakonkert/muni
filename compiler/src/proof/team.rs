@@ -4,8 +4,8 @@
 //! senses by no more than its `drift`. Here that assumption is proved for every
 //! linked quantity, and the invariants of the team for every combination of actions.
 
-use super::{assume, goal, ranges, start_problem, too_large, transition, Claim, Problem, Proof};
-use crate::diag::Diagnostic;
+use super::{advice, assume, atoms_of_params, goal, mentioned, ranges, start_problem, too_large, transition, Claim, Problem, Proof};
+use crate::diag::{Diagnostic, Severity};
 use crate::linear::{Atom, Lin, Var};
 use crate::model::{Action, Agent, Assert, Kind};
 use crate::proof::prover::{self, Outcome};
@@ -49,6 +49,9 @@ fn prove_all(team: &Team, agents: &[Agent], diags: &mut Vec<Diagnostic>, proofs:
     for a in &team.asserts {
         invariant(team, agents, a, &now, &mut left, diags, proofs)?;
     }
+    if !diags.iter().any(|d| d.severity == Severity::Error) {
+        advice::invariants(joint, &team.asserts, diags);
+    }
     Some(())
 }
 
@@ -56,11 +59,7 @@ fn prove_all(team: &Team, agents: &[Agent], diags: &mut Vec<Diagnostic>, proofs:
 fn running(now: &Problem, action: &Action) -> Option<Problem> {
     let mut p = now.clone();
     p.atoms.extend(action.requires.iter().map(|c| c.atom.clone()));
-    for (i, param) in action.params.iter().enumerate() {
-        let v = Lin::var(Var::Param(i));
-        p.atoms.push(Atom::ge(&v, &Lin::constant(param.lo))?);
-        p.atoms.push(Atom::ge(&Lin::constant(param.hi), &v)?);
-    }
+    p.atoms.extend(atoms_of_params(action)?);
     Some(p)
 }
 
@@ -74,10 +73,7 @@ fn invariant(
     proofs: &mut Vec<Proof>,
 ) -> Option<()> {
     // Only what the claim is about can make it false.
-    let about: BTreeSet<usize> = (a.when.iter().chain([&a.claim]))
-        .flat_map(|c| c.atom.expr.terms.keys())
-        .filter_map(|v| if let Var::Now(i) = v { Some(*i) } else { None })
-        .collect();
+    let about = mentioned(a);
     let movers: BTreeSet<usize> = about.iter().flat_map(|q| team.movers(agents, *q)).collect();
     // Without movers the environment can still change it, during any action.
     let movers = if movers.is_empty() { vec![0] } else { movers.into_iter().collect() };

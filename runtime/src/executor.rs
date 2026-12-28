@@ -93,6 +93,10 @@ impl<'a> Executor<'a> {
         &self.values
     }
 
+    pub(crate) fn values_mut(&mut self) -> &mut [Rat] {
+        &mut self.values
+    }
+
     pub(crate) fn source(&self) -> &'a Agent {
         self.agent
     }
@@ -101,6 +105,7 @@ impl<'a> Executor<'a> {
     pub fn step(&mut self, world: &mut dyn World, intuition: &mut dyn IntuitionLayer) -> Result<TickRecord, Halt> {
         let mut record = self.begin(world);
         let covered = record.breaches.is_empty() && record.invariants_hold;
+        shorten(self.agent, &mut self.values);
         self.finish(world, intuition, &mut record, covered)?;
         Ok(record)
     }
@@ -342,6 +347,50 @@ pub(crate) fn clamp(v: Rat, (lo, hi): (Rat, Rat)) -> Option<Rat> {
     } else {
         v
     })
+}
+
+/// A `var` with a longer denominator than this gets a shorter one.
+const LONG: i128 = 1_000_000_000_000;
+
+/// Keeps the numbers of an agent short. Without this, `x = x * 0.9` needs one more
+/// digit every tick, until it cannot be represented.
+///
+/// Each long `var` moves to a neighbour with nine decimals, but only if every range
+/// and every invariant that was true is still true. The proof goes from any state in
+/// which the invariants hold to the next one, so it does not matter that this is not
+/// quite the state that the last action left behind.
+pub(crate) fn shorten(agent: &Agent, values: &mut [Rat]) {
+    let long = |v: Rat| v.denom() > LONG;
+    if !values.iter().any(|v| long(*v)) {
+        return;
+    }
+    let truths = |values: &[Rat]| -> Vec<bool> {
+        let ranges = agent.quantities.iter().zip(values).map(|(q, v)| q.range.is_none_or(|r| within(*v, r)));
+        let claims = agent.asserts.iter().map(|a| !a.when.iter().all(|w| holds(w, values, &[])) || holds(&a.claim, values, &[]));
+        ranges.chain(claims).collect()
+    };
+    let before = truths(values);
+    for (i, q) in agent.quantities.iter().enumerate() {
+        let old = values[i];
+        if !matches!(q.kind, Kind::Var { .. }) || !long(old) {
+            continue;
+        }
+        for new in neighbours(old).into_iter().flatten() {
+            values[i] = new;
+            if truths(values).iter().zip(&before).all(|(now, was)| *now || !was) {
+                break;
+            }
+            values[i] = old;
+        }
+    }
+}
+
+/// The numbers with nine decimals right below and above.
+pub(crate) fn neighbours(v: Rat) -> Option<[Rat; 2]> {
+    const DIGITS: i128 = 1_000_000_000;
+    let whole = v.numer().div_euclid(v.denom()).checked_mul(DIGITS)?;
+    let floor = whole.checked_add(v.numer().rem_euclid(v.denom()).checked_mul(DIGITS)? / v.denom())?;
+    Some([Rat::new(floor, DIGITS)?, Rat::new(floor.checked_add(1)?, DIGITS)?])
 }
 
 /// Adds up how far each unmet preference is from being met, as a share of the

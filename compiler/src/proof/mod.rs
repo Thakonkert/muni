@@ -5,19 +5,20 @@
 //! hold at every tick, no matter which allowed action is picked each time. That
 //! is why the intuition layer that picks them needs no trust.
 
+mod advice;
 pub mod kernel;
 pub mod prover;
 mod team;
 
 pub use team::prove_team;
 
-use crate::diag::{Diagnostic, Span};
+use crate::diag::{Diagnostic, Severity, Span};
 use crate::linear::{Atom, Lin, Var};
 use crate::model::{Action, Agent, Assert, Condition, Kind};
 use crate::rational::Rat;
 use kernel::{Certificate, Problem, Split};
 use prover::Outcome;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Something that was proved, with the certificate the kernel accepted.
 #[derive(Clone, Debug)]
@@ -41,9 +42,14 @@ struct Claim<'a> {
 /// Returns the proofs that succeeded, and adds a message for each that failed.
 pub fn prove(agent: &Agent, diags: &mut Vec<Diagnostic>) -> Vec<Proof> {
     let mut proofs = vec![];
-    if prove_all(agent, diags, &mut proofs).is_none() {
-        diags.push(too_large(agent.span));
+    let mut found = vec![];
+    if prove_all(agent, &mut found, &mut proofs).is_none() {
+        found.push(too_large(agent.span));
     }
+    if !found.iter().any(|d| d.severity == Severity::Error) {
+        advice::advise(agent, &mut found);
+    }
+    diags.append(&mut found);
     proofs
 }
 
@@ -62,7 +68,7 @@ fn prove_all(agent: &Agent, diags: &mut Vec<Diagnostic>, proofs: &mut Vec<Proof>
         let claim = Claim { text: &a.claim.text, span: a.claim.span, action: None, help: None };
         goal(agent, &start, &a.claim.atom, &a.when, |v| v, claim, diags, proofs)?;
     }
-    for (text, span, atom) in var_ranges(agent, Var::Now)? {
+    for (_, text, span, atom) in var_ranges(agent, Var::Now)? {
         goal(agent, &start, &atom, &[], |v| v, Claim { text: &text, span, action: None, help: None }, diags, proofs)?;
     }
 
@@ -74,33 +80,51 @@ fn prove_all(agent: &Agent, diags: &mut Vec<Diagnostic>, proofs: &mut Vec<Proof>
             assume(a, &mut step)?;
         }
         step.atoms.extend(action.requires.iter().map(|c| c.atom.clone()));
-        for (i, p) in action.params.iter().enumerate() {
-            let v = Lin::var(Var::Param(i));
-            step.atoms.push(Atom::ge(&v, &Lin::constant(p.lo))?);
-            step.atoms.push(Atom::ge(&Lin::constant(p.hi), &v)?);
-        }
+        step.atoms.extend(atoms_of_params(action)?);
         if matches!(prover::solve(&step), Outcome::Refuted(_)) {
             diags.push(
                 Diagnostic::warning(action.span, format!("`{}` can never run", action.name))
                     .help("its `requires` contradicts the invariants or the declared ranges"),
             );
         }
-        transition(agent, action, &mut step, |_| true)?;
-
         let next = |v| match v {
             Var::Now(i) => Var::Next(i),
             other => other,
         };
         for a in &agent.asserts {
+            let about = mentioned(a);
+            let mut after = step.clone();
+            transition(agent, action, &mut after, |q| about.contains(&q))?;
             let claim = Claim { text: &a.claim.text, span: a.claim.span, action: Some(action), help: None };
-            goal(agent, &step, &a.claim.atom, &a.when, next, claim, diags, proofs)?;
+            goal(agent, &after, &a.claim.atom, &a.when, next, claim, diags, proofs)?;
         }
-        for (text, span, atom) in var_ranges(agent, Var::Next)? {
+        for (i, text, span, atom) in var_ranges(agent, Var::Next)? {
+            let mut after = step.clone();
+            transition(agent, action, &mut after, |q| q == i)?;
             let claim = Claim { text: &text, span, action: Some(action), help: None };
-            goal(agent, &step, &atom, &[], |v| v, claim, diags, proofs)?;
+            goal(agent, &after, &atom, &[], |v| v, claim, diags, proofs)?;
         }
     }
     Some(())
+}
+
+/// What is known about the parameters of an action.
+fn atoms_of_params(action: &Action) -> Option<Vec<Atom>> {
+    let mut out = vec![];
+    for (i, p) in action.params.iter().enumerate() {
+        let v = Lin::var(Var::Param(i));
+        out.push(Atom::ge(&v, &Lin::constant(p.lo))?);
+        out.push(Atom::ge(&Lin::constant(p.hi), &v)?);
+    }
+    Some(out)
+}
+
+/// The quantities that an invariant is about.
+fn mentioned(a: &Assert) -> BTreeSet<usize> {
+    (a.when.iter().chain([&a.claim]))
+        .flat_map(|c| c.atom.expr.terms.keys())
+        .filter_map(|v| if let Var::Now(i) = v { Some(*i) } else { None })
+        .collect()
 }
 
 /// What is known at the start: sensed values are in range and satisfy the
@@ -129,15 +153,15 @@ fn ranges(agent: &Agent, var: fn(usize) -> Var, senses_only: bool) -> Option<Vec
     Some(out)
 }
 
-fn var_ranges(agent: &Agent, var: fn(usize) -> Var) -> Option<Vec<(String, Span, Atom)>> {
+fn var_ranges(agent: &Agent, var: fn(usize) -> Var) -> Option<Vec<(usize, String, Span, Atom)>> {
     let mut out = vec![];
     for (i, q) in agent.quantities.iter().enumerate() {
         if let (Some((lo, hi)), Kind::Var { .. }) = (q.range, &q.kind) {
             let v = Lin::var(var(i));
             let low = Atom::ge(&v, &Lin::constant(lo))?;
             let high = Atom::ge(&Lin::constant(hi), &v)?;
-            out.push((format!("{} >= {}", q.name, q.dim.show(lo)), q.span, low));
-            out.push((format!("{} <= {}", q.name, q.dim.show(hi)), q.span, high));
+            out.push((i, format!("{} >= {}", q.name, q.dim.show(lo)), q.span, low));
+            out.push((i, format!("{} <= {}", q.name, q.dim.show(hi)), q.span, high));
         }
     }
     Some(out)
@@ -201,6 +225,18 @@ fn transition(agent: &Agent, action: &Action, p: &mut Problem, about: impl Fn(us
     Some(())
 }
 
+/// Adds the opposite of `claim when conditions`.
+fn goal_atoms(claim: &Atom, when: &[Condition], rename: impl Fn(Var) -> Var, p: &mut Problem) -> Option<()> {
+    p.atoms.extend(when.iter().map(|w| w.atom.rename(&rename)));
+    let mut opposite = claim.rename(&rename).negations()?;
+    if opposite.len() == 1 {
+        p.atoms.append(&mut opposite);
+    } else {
+        p.splits.push(Split { cases: opposite.into_iter().map(|a| vec![a]).collect() });
+    }
+    Some(())
+}
+
 /// Proves one claim by refuting its opposite.
 #[allow(clippy::too_many_arguments)]
 fn goal(
@@ -214,13 +250,7 @@ fn goal(
     proofs: &mut Vec<Proof>,
 ) -> Option<()> {
     let mut p = known.clone();
-    p.atoms.extend(when.iter().map(|w| w.atom.rename(&rename)));
-    let mut opposite = claim_atom.rename(&rename).negations()?;
-    if opposite.len() == 1 {
-        p.atoms.append(&mut opposite);
-    } else {
-        p.splits.push(Split { cases: opposite.into_iter().map(|a| vec![a]).collect() });
-    }
+    goal_atoms(claim_atom, when, rename, &mut p)?;
     let place = match claim.action {
         None => "when the agent starts".to_string(),
         Some(a) => format!("after `{}`", a.name),
@@ -281,9 +311,9 @@ fn describe(agent: &Agent, action: Option<&Action>, p: &Problem, model: &BTreeMa
 }
 
 /// Variables connected to the failed claim, which is the last thing added.
-fn relevant(p: &Problem) -> std::collections::BTreeSet<Var> {
+fn relevant(p: &Problem) -> BTreeSet<Var> {
     let last = p.atoms.last().into_iter().chain(p.splits.last().into_iter().flat_map(|s| s.cases.iter().flatten()));
-    let mut seen: std::collections::BTreeSet<Var> = match p.atoms.last() {
+    let mut seen: BTreeSet<Var> = match p.atoms.last() {
         Some(a) if !a.expr.is_constant() => a.expr.terms.keys().copied().collect(),
         _ => last.flat_map(|a| a.expr.terms.keys().copied()).collect(),
     };
